@@ -12,7 +12,7 @@ const ADMIN_URL =
 	process.env.TEST_DATABASE_URL ??
 	"postgres://postgres@127.0.0.1:54329/postgres";
 
-const MIGRATIONS = new URL("../../../migrations/", import.meta.url);
+const MIGRATIONS = new URL("../migrations/", import.meta.url);
 const DEV_USERS = new URL("../deploy/dev-seed/users.sql", import.meta.url);
 const TEST_ROLE = "issue_tracker_test";
 

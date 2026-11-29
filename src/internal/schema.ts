@@ -1,4 +1,4 @@
-// The Drizzle view of the tables in migrations/*_issue_tracker_schema.sql.
+// The Drizzle view of the tables in ../../migrations/*_issue_tracker_schema.sql.
 // The SQL migrations are the source of truth and dbmate applies them; this
 // file only describes them to the query builder, so change both together.
 import { integer, pgSchema, text, timestamp, uuid } from "drizzle-orm/pg-core";

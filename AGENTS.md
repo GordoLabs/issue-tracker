@@ -29,7 +29,7 @@ pnpm issue-tracker:up      # the whole stack: http://localhost:8080, Grafana on 
 | `deploy/`                            | `compose.yaml` and its `compose.sh` wrapper, the `Dockerfile`, encrypted secrets   |
 | `deploy/compose.test.yaml`           | The tests' Postgres                                                                |
 | `deploy/dev-seed/users.sql`          | The four development users. Applied by Compose and the tests, never by a migration |
-| `../../migrations/*_issue_tracker_*` | Schema and row-level security                                                      |
+| `migrations/`                        | Schema and row-level security: plain SQL run by dbmate, this module's own stream   |
 
 ## Rules
 

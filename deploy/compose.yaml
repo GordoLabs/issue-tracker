@@ -36,7 +36,7 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?start the stack through sops, see the top of this file}@db:5432/issue_tracker?sslmode=disable
     volumes:
-      - ../../../migrations:/migrations:ro
+      - ../migrations:/migrations:ro
     depends_on:
       db:
         condition: service_healthy
