@@ -1,0 +1,69 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      # The tests create a throwaway database per test file.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Read the pinned platform tag
+        id: platform
+        run: |
+          echo "tag=$(sed -n 's/.*"tag": *"\([^"]*\)".*/\1/p' platform.json)" >> "$GITHUB_OUTPUT"
+      # The platform repository is private: PLATFORM_TOKEN is a token that can read it.
+      - uses: actions/checkout@v5
+        with:
+          repository: GordoLabs/fias
+          ref: ${{ steps.platform.outputs.tag }}
+          token: ${{ secrets.PLATFORM_TOKEN }}
+          path: .platform
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Format and lint
+        run: pnpm lint
+      - name: Types
+        run: pnpm typecheck
+      - name: Spec format
+        run: node checks/src/cli.ts spec boundaries
+      - name: The screen builds
+        run: pnpm build
+      - name: Tests
+        run: pnpm test
+      - name: Every requirement is proven
+        run: node checks/src/cli.ts proof
+      - name: Change file matches the spec diff
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node checks/src/cli.ts changes --base "origin/$BASE_REF"

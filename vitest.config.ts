@@ -11,6 +11,6 @@ export default defineConfig({
 		testTimeout: 30_000,
 		hookTimeout: 30_000,
 		reporters: ["default", "junit"],
-		outputFile: { junit: "../../.reports/junit/issue-tracker.xml" },
+		outputFile: { junit: ".reports/junit/issue-tracker.xml" },
 	},
 });

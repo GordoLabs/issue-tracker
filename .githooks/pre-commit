@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fast static checks. Enable with: git config core.hooksPath .githooks
+exec node checks/src/cli.ts spec boundaries drift

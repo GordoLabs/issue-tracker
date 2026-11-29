@@ -1,19 +1,21 @@
-# Issue tracker tenant
+# Issue tracker
 
-**Purpose:** Dogfood tenant: our own issue tracker, the first system built on the stack.
+**Purpose:** Our own issue tracker, the first app built on the fias platform. This repository is the app; the platform (Core, packs, the check CLI, the skills) is a separate repository pinned by tag.
 
 **Status:** one slice, built end to end in TypeScript on Hono, Drizzle, React and Vitest. Every requirement in `SPEC.md` is active.
 
 ## Run it
 
 ```bash
-pnpm db:up                 # a throwaway Postgres on 127.0.0.1:54329, for the tests
-pnpm test:issue-tracker    # golden, performance, telemetry and robustness tests (Vitest)
-pnpm build                 # the screen, into web/dist
-pnpm issue-tracker:up      # the whole stack: http://localhost:8080, Grafana on :3000
+pnpm install
+pnpm platform    # once, and after changing platform.json: the pinned platform into .platform/
+pnpm db:up       # a throwaway Postgres on 127.0.0.1:54329, for the tests
+pnpm test        # golden, performance, telemetry and robustness tests (Vitest)
+pnpm build       # the screen, into web/dist
+pnpm up          # the whole stack: http://localhost:8080, Grafana on :3000
 ```
 
-`pnpm issue-tracker:up` needs `sops`, `age` and an age key whose public half is in `/.sops.yaml` (`deploy/compose.sh` says where the key is read from). Act as a user by sending their id in `X-User-Id`; `GET /api/users` lists them. The screen has a switcher.
+`pnpm up` needs `sops`, `age` and an age key whose public half is in `.sops.yaml` (`deploy/compose.sh` says where the key is read from). Act as a user by sending their id in `X-User-Id`; `GET /api/users` lists them. The screen has a switcher.
 
 ## Layout
 
@@ -31,6 +33,21 @@ pnpm issue-tracker:up      # the whole stack: http://localhost:8080, Grafana on 
 | `deploy/dev-seed/users.sql`          | The four development users. Applied by Compose and the tests, never by a migration |
 | `migrations/`                        | Schema and row-level security: plain SQL run by dbmate, this module's own stream   |
 
+## The platform
+
+`platform.json` pins the platform repository at a release tag, and `pnpm platform` checks that tag out into `.platform/`, which is not committed. Three links point into it: `checks/` (the check CLI), `skills/` and `.claude/skills` (the skills). So the commands the skills name work from this repository's root unchanged, and the checks read Core personas and platform decision records from the pinned tag. To take a platform update, change the tag, run `pnpm platform`, then the checks.
+
+## Before asking for review
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test     # writes .reports/junit, which `proof` reads
+pnpm check    # spec, boundaries, proof, changes, drift
+```
+
+Every change adds one file under `.changes/` declaring its spec impact. To run the static checks on every commit: `git config core.hooksPath .githooks`.
+
 ## Rules
 
 - Requirements live in `SPEC.md`; every active one needs a passing test tagged `[ISSUES-Rnnn]`.
@@ -41,10 +58,10 @@ pnpm issue-tracker:up      # the whole stack: http://localhost:8080, Grafana on 
 - A handler reads and validates the whole request before `asUser` takes a connection. A slow or missing body must never hold a transaction open.
 - Creating an issue stays one statement: it holds the counter lock until commit (ADR-0004).
 - The schema changes in a SQL migration first; `src/internal/schema.ts` follows it. Drizzle Kit is not used.
-- Change the contract, run `pnpm --filter @fias/issue-tracker generate`, then change the API. A test fails if the generated file is stale, and on any response the contract does not declare.
+- Change the contract, run `pnpm generate`, then change the API. A test fails if the generated file is stale, and on any response the contract does not declare.
 - The performance budget is the `Budget` line of ISSUES-R019. The test reads it from `SPEC.md`.
 - Secrets go in `deploy/secrets.dev.enc.env` with `sops edit`, never in `compose.yaml` and never in plain text. That file and the development users are for development only.
-- See the root `AGENTS.md` for the tier rules and the checks.
+- The rules every app follows (requirements are proven, the spec changes with the behavior, decisions are recorded) and the formats the checks read are in `.platform/AGENTS.md` and `.platform/checks/AGENTS.md`.
 
 ## Stand-ins
 
@@ -64,7 +81,7 @@ ADR-0004: the stack this slice uses, its stand-ins for Core, and the departures 
 
 ## Extension points
 
-None for other modules yet. Inside the tenant:
+None for organizations' forks yet. Inside the app:
 
 - A new operation: a path in the contract, regenerate, a route in `src/app.ts`, a query in `src/internal/issues.ts`.
 - A new list on the screen: an entry in `COLUMNS` in `web/src/IssueList.tsx` and in `LISTS` in `web/src/api.ts`.

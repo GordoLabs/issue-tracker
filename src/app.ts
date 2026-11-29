@@ -232,7 +232,7 @@ export function createApp({ pool, log = jsonLog }: AppOptions) {
 	api.all("*", unknownRoute);
 	app.route("/api", api);
 
-	// The screen: whatever `pnpm build:web` put in web/dist.
+	// The screen: whatever `pnpm build` put in web/dist.
 	if (existsSync(WEB_DIST)) app.get("/*", serveStatic({ root: WEB_DIST }));
 	app.notFound(unknownRoute);
 

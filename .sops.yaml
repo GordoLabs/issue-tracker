@@ -1,0 +1,5 @@
+# Who can decrypt each secrets file. Add a recipient's age public key here,
+# then run `sops updatekeys <file>` so the file is re-encrypted to them.
+creation_rules:
+  - path_regex: deploy/secrets\.dev\.enc\.env$
+    age: age1ey30e3qjgttc9vymy4fh5fe4knpl2rexl05wdvsyjm7tnve8jsrqgqdw88

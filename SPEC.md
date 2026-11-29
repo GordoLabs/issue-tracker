@@ -4,7 +4,7 @@ module: issue-tracker
 prefix: ISSUES
 ---
 
-# Issue tracker tenant spec
+# Issue tracker spec
 
 A thin slice: create an issue, feed and set its priority, assign it, move it through statuses, and list it. Personas are in `personas/`. Every requirement is `active`: each has a passing test tagged with its ID under `tests/golden/`. The HTTP contract is `contracts/openapi.yaml`.
 

@@ -1,0 +1,7 @@
+node_modules/
+.reports/
+dist/
+.platform/
+.DS_Store
+.env
+.env.*

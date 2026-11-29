@@ -5,7 +5,7 @@ info:
   description: >-
     The issue tracker slice: create an issue, estimate effort, set priority,
     assign, change status, and three lists. Requirement IDs refer to
-    tenants/issue-tracker/SPEC.md.
+    SPEC.md.
 servers:
   - url: /
 security:

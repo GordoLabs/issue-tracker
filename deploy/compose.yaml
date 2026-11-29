@@ -5,8 +5,8 @@
 # The database passwords are in secrets.dev.enc.env, encrypted with SOPS, and
 # reach Compose as environment variables. Nothing here has a default.
 #
-#   pnpm issue-tracker:up      (from the repository root), or
-#   tenants/issue-tracker/deploy/compose.sh up --build
+#   pnpm up                    (from the repository root), or
+#   deploy/compose.sh up --build
 #
 # Screen and API   http://localhost:8080
 # Grafana          http://localhost:3000   (traces, metrics, logs)
@@ -59,8 +59,8 @@ services:
 
   api:
     build:
-      context: ../../..
-      dockerfile: tenants/issue-tracker/deploy/Dockerfile
+      context: ..
+      dockerfile: deploy/Dockerfile
     environment:
       DATABASE_URL: postgres://issue_tracker_app:${APP_DB_PASSWORD:?start the stack through sops, see the top of this file}@db:5432/issue_tracker
       PORT: "8080"
