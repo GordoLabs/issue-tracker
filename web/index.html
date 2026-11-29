@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Issue tracker</title>
+		<link rel="stylesheet" href="/style.css" />
+	</head>
+	<body>
+		<header>
+			<h1>Issues</h1>
+			<label>
+				Acting as
+				<select id="current-user"></select>
+			</label>
+		</header>
+
+		<main>
+			<form id="new-issue">
+				<h2>Report an issue</h2>
+				<label>
+					Title
+					<input name="title" required maxlength="200" autocomplete="off" />
+				</label>
+				<label>
+					<span>Description <span class="hint">optional</span></span>
+					<textarea name="description" rows="2" maxlength="10000"></textarea>
+				</label>
+				<label>
+					<span>Customer impact <span class="hint">optional</span></span>
+					<select name="impact">
+						<option value="">Not set</option>
+						<option value="high">High</option>
+						<option value="medium">Medium</option>
+						<option value="low">Low</option>
+					</select>
+				</label>
+				<button type="submit">Create issue</button>
+			</form>
+
+			<p id="notice" role="status" aria-live="polite" hidden></p>
+
+			<nav id="views" aria-label="Lists">
+				<button type="button" data-view="backlog">Backlog</button>
+				<button type="button" data-view="assigned">Assigned to me</button>
+				<button type="button" data-view="reported">Reported by me</button>
+			</nav>
+
+			<section id="list" aria-live="polite"></section>
+		</main>
+
+		<script type="module" src="/app.js"></script>
+	</body>
+</html>

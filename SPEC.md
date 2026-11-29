@@ -6,7 +6,7 @@ prefix: ISSUES
 
 # Issue tracker tenant spec
 
-A thin slice: create an issue, feed and set its priority, assign it, move it through statuses, and list it. Personas are in `personas/`. Every requirement is `proposed` until it has a passing test tagged with its ID.
+A thin slice: create an issue, feed and set its priority, assign it, move it through statuses, and list it. Personas are in `personas/`. Every requirement is `active`: each has a passing test tagged with its ID under `tests/golden/`. The HTTP contract is `contracts/openapi.yaml`.
 
 ## Scope
 
@@ -48,8 +48,8 @@ Out of this slice. None of it should be built, stubbed, or modelled yet.
 
 ## Assumptions
 
-- Users already exist (seeded). Each has an `id` and a `name`.
-- Every request is made by a known current user. How identity is established is left to the implementation.
+- Users already exist. Each has an `id` and a `name`. Development and test environments seed one per persona.
+- Every request is made by a known current user. The caller names that user in the `X-User-Id` header (ADR-0004); nothing verifies the claim, since sign-in is out of scope.
 - All users can see all issues and can perform every action on any issue. Ownership in the table above is convention, not enforcement.
 
 ## Data model
@@ -85,7 +85,7 @@ Out of this slice. None of it should be built, stubbed, or modelled yet.
 **Persona:** REPORTER
 **Outcome:** A reporter knows the problem is saved and has a number to quote back to the customer.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 Creating an issue with a valid title saves it with the next sequential number, the current user as reporter, status `open`, no assignee, no priority, no effort, and the creation time. The response includes the issue and its number.
 
@@ -94,7 +94,7 @@ Creating an issue with a valid title saves it with the next sequential number, t
 **Persona:** REPORTER
 **Outcome:** A reporter is told exactly what to fix when a report cannot be saved, and no half-made issue is left behind.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 The title is trimmed of leading and trailing whitespace before saving. A title that is missing, empty or whitespace-only is rejected with a message naming the title field. A title over 200 characters or a description over 10,000 characters is rejected with a message stating the limit. A rejected request creates no issue and consumes no number.
 
@@ -103,7 +103,7 @@ The title is trimmed of leading and trailing whitespace before saving. A title t
 **Persona:** REPORTER, PRODUCT-MANAGER
 **Outcome:** A product manager can see how badly customers are hurt without asking the reporter.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 An issue can be created with an impact of `high`, `medium` or `low`. Leaving it out is not an error and saves the issue with no impact. Any other value is rejected with a message listing the allowed values.
 
@@ -114,7 +114,7 @@ An issue can be created with an impact of `high`, `medium` or `low`. Leaving it 
 **Persona:** TRIAGER, PRODUCT-MANAGER
 **Outcome:** A product manager can weigh the cost of a fix against its impact without asking the triager.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 An issue's effort can be set to `small`, `medium` or `large`, and setting it again replaces it. Any other value is rejected with a message listing the allowed values, leaving the issue unchanged. Setting effort does not change priority, status or assignee.
 
@@ -123,7 +123,7 @@ An issue's effort can be set to `small`, `medium` or `large`, and setting it aga
 **Persona:** PRODUCT-MANAGER
 **Outcome:** A product manager decides what the team works on first.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 An issue's priority can be set to `urgent`, `high`, `medium` or `low`, and setting it again replaces it. It can be set at any status, whether or not impact or effort has been recorded. Any other value is rejected with a message listing the allowed values, leaving the issue unchanged. Setting priority does not change status or assignee.
 
@@ -132,7 +132,7 @@ An issue's priority can be set to `urgent`, `high`, `medium` or `low`, and setti
 **Persona:** PRODUCT-MANAGER
 **Outcome:** A product manager never prioritizes blind.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 Wherever a priority can be set, the issue's impact and effort are shown alongside it. One that has not been recorded is shown as explicitly not set.
 
@@ -141,7 +141,7 @@ Wherever a priority can be set, the issue's impact and effort are shown alongsid
 **Persona:** PRODUCT-MANAGER
 **Outcome:** A product manager can trust that every priority is a decision someone made.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 The system never sets or changes a priority on its own. Recording or changing impact or effort leaves priority as it was.
 
@@ -152,7 +152,7 @@ The system never sets or changes a priority on its own. Recording or changing im
 **Persona:** TRIAGER
 **Outcome:** A triager can give an issue a clear owner.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 Any user can assign any issue to any existing user, including themselves, and the issue then shows that user as assignee. An unknown user is rejected with a message naming the assignee field, leaving the assignee unchanged. Assigning does not change status or priority.
 
@@ -161,7 +161,7 @@ Any user can assign any issue to any existing user, including themselves, and th
 **Persona:** TRIAGER, ASSIGNEE
 **Outcome:** There is never doubt about who owns an issue after a reassignment.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 Assigning an issue that already has an assignee replaces them. Assigning it to its current assignee succeeds and changes nothing.
 
@@ -172,7 +172,7 @@ Assigning an issue that already has an assignee replaces them. Assigning it to i
 **Persona:** ASSIGNEE
 **Outcome:** An assignee can show where their work stands without being asked.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 An issue's status can be changed from any of `open`, `in_progress` and `done` to any other, which covers starting, finishing, putting work back and reopening. Setting the status it already has succeeds and changes nothing. Any other value is rejected with a message listing the allowed values, leaving the issue unchanged. Changing status does not change priority or assignee.
 
@@ -181,7 +181,7 @@ An issue's status can be changed from any of `open`, `in_progress` and `done` to
 **Persona:** TRIAGER, ASSIGNEE
 **Outcome:** A triager never finds an issue marked in progress that nobody is working on.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 Moving an unassigned issue to `in_progress` is rejected with a message saying the issue must be assigned first.
 
@@ -192,7 +192,7 @@ Moving an unassigned issue to `in_progress` is rejected with a message saying th
 **Persona:** ASSIGNEE
 **Outcome:** An assignee sees exactly what they are on the hook for, with nothing stale.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 The list returns every issue whose assignee is the current user and whose status is not `done`, and no others. An issue reassigned away from the user or marked `done` no longer appears. One reassigned to the user, or reopened while assigned to them, does.
 
@@ -201,7 +201,7 @@ The list returns every issue whose assignee is the current user and whose status
 **Persona:** ASSIGNEE
 **Outcome:** An assignee always knows which issue to pick up next.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 The list is in priority order, with unprioritized issues last. Each entry shows number, title, status, priority, reporter name and creation time.
 
@@ -210,7 +210,7 @@ The list is in priority order, with unprioritized issues last. Each entry shows 
 **Persona:** REPORTER
 **Outcome:** A reporter can tell a customer where their problem stands.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 The list returns every issue whose reporter is the current user, at any status including `done`, and no others, newest first. Each entry shows number, title, status, priority, assignee name or "Unassigned", and creation time.
 
@@ -219,7 +219,7 @@ The list returns every issue whose reporter is the current user, at any status i
 **Persona:** PRODUCT-MANAGER, TRIAGER
 **Outcome:** A product manager and a triager work from one view of everything still to be done.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 The backlog returns every issue whose status is not `done`, whoever reported it or is assigned to it. Each entry shows number, title, status, priority, impact, effort, reporter name, and assignee name or "Unassigned". A value that has not been recorded is shown as explicitly not set.
 
@@ -228,7 +228,7 @@ The backlog returns every issue whose status is not `done`, whoever reported it 
 **Persona:** PRODUCT-MANAGER
 **Outcome:** A new issue that needs a priority is never buried under ones that have one.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 Unprioritized issues come first, oldest first. The rest follow in priority order.
 
@@ -237,7 +237,7 @@ Unprioritized issues come first, oldest first. The rest follow in priority order
 **Persona:** REPORTER, ASSIGNEE, PRODUCT-MANAGER, TRIAGER
 **Outcome:** Nobody mistakes "nothing to show" for something being broken.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 A list with nothing to show returns an empty list and an explicit empty state, not an error: "No issues assigned to you", "You haven't reported any issues" or "No open issues".
 
@@ -248,9 +248,33 @@ A list with nothing to show returns an empty list and an explicit empty state, n
 **Persona:** TRIAGER, PRODUCT-MANAGER, ASSIGNEE
 **Outcome:** A mistyped issue number is caught instead of silently changing nothing.
 **Kind:** behavior
-**Status:** proposed
+**Status:** active
 
 Estimating effort, setting priority, assigning or changing status on an issue number that does not exist is rejected as not found.
+
+## Identity
+
+### ISSUES-R020: Nothing happens without a known current user
+
+**Persona:** REPORTER, TRIAGER, PRODUCT-MANAGER, ASSIGNEE
+**Outcome:** Every issue and every change to one can be traced to a person, so nobody finds work that came from nowhere.
+**Kind:** behavior
+**Status:** active
+**Why:** ADR-0004
+
+A request to create, change or list issues that names no user, or a user that does not exist, is rejected as unauthenticated and changes nothing. The database enforces the same rule with row-level security: without a known current user, no issue can be read, created or changed.
+
+## Performance
+
+### ISSUES-R019: Lists and changes stay fast under a team's load
+
+**Persona:** REPORTER, TRIAGER, PRODUCT-MANAGER, ASSIGNEE
+**Outcome:** Nobody waits on the tracker while a whole team is working in it.
+**Kind:** performance
+**Budget:** p95 response under 300 ms, 50 concurrent users
+**Status:** active
+
+Measured over the API with a backlog of 300 issues and a mix of list, create and set-priority requests.
 
 ## End-to-end check
 

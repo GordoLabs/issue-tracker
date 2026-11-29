@@ -1,0 +1,403 @@
+openapi: 3.1.0
+info:
+  title: Issue tracker
+  version: 0.1.0
+  description: >-
+    The issue tracker slice: create an issue, estimate effort, set priority,
+    assign, change status, and three lists. Requirement IDs refer to
+    tenants/issue-tracker/SPEC.md.
+servers:
+  - url: /
+security:
+  - currentUser: []
+paths:
+  /healthz:
+    get:
+      operationId: health
+      summary: Liveness and database reachability
+      security: []
+      responses:
+        "200":
+          description: The service can reach its database.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "503":
+          description: The database is unreachable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/users:
+    get:
+      operationId: listUsers
+      summary: The users a client can act as or assign to
+      security: []
+      responses:
+        "200":
+          description: Every user, by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserList"
+  /api/issues:
+    post:
+      operationId: createIssue
+      summary: Create an issue (ISSUES-R001, R002, R003)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewIssue"
+      responses:
+        "201":
+          description: The saved issue, with its number.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Issue"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/issues/backlog:
+    get:
+      operationId: listBacklog
+      summary: Every unfinished issue, undecided first (ISSUES-R015, R016, R017)
+      responses:
+        "200":
+          $ref: "#/components/responses/IssueList"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/issues/assigned-to-me:
+    get:
+      operationId: listAssignedToMe
+      summary: My unfinished issues in priority order (ISSUES-R012, R013, R017)
+      responses:
+        "200":
+          $ref: "#/components/responses/IssueList"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/issues/reported-by-me:
+    get:
+      operationId: listReportedByMe
+      summary: Issues I reported, newest first (ISSUES-R014, R017)
+      responses:
+        "200":
+          $ref: "#/components/responses/IssueList"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/issues/{number}/effort:
+    put:
+      operationId: setEffort
+      summary: Estimate effort (ISSUES-R004)
+      parameters:
+        - $ref: "#/components/parameters/IssueNumber"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [effort]
+              properties:
+                effort:
+                  $ref: "#/components/schemas/Effort"
+      responses:
+        "200":
+          $ref: "#/components/responses/Issue"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/issues/{number}/priority:
+    put:
+      operationId: setPriority
+      summary: Set priority (ISSUES-R005)
+      parameters:
+        - $ref: "#/components/parameters/IssueNumber"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [priority]
+              properties:
+                priority:
+                  $ref: "#/components/schemas/Priority"
+      responses:
+        "200":
+          $ref: "#/components/responses/Issue"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/issues/{number}/assignee:
+    put:
+      operationId: assignIssue
+      summary: Assign to a user (ISSUES-R008, R009)
+      parameters:
+        - $ref: "#/components/parameters/IssueNumber"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assignee]
+              properties:
+                assignee:
+                  type: string
+                  format: uuid
+                  description: The id of an existing user.
+      responses:
+        "200":
+          $ref: "#/components/responses/Issue"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /api/issues/{number}/status:
+    put:
+      operationId: setStatus
+      summary: Change status (ISSUES-R010, R011)
+      parameters:
+        - $ref: "#/components/parameters/IssueNumber"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  $ref: "#/components/schemas/Status"
+      responses:
+        "200":
+          $ref: "#/components/responses/Issue"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The issue is unassigned, so it cannot be in progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/Invalid"
+components:
+  securitySchemes:
+    currentUser:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: >-
+        The id of the user making the request. A stand-in until core/auth
+        exists; see ADR-0004.
+  parameters:
+    IssueNumber:
+      name: number
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+  responses:
+    Issue:
+      description: The issue after the change.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Issue"
+    IssueList:
+      description: The list, and the message to show when it is empty.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/IssueList"
+    BadRequest:
+      description: The body is not a JSON object.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthenticated:
+      description: X-User-Id is missing or does not name a user.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: No issue has that number (ISSUES-R018).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Invalid:
+      description: A field was rejected. Nothing was changed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Status:
+      type: string
+      enum: [open, in_progress, done]
+    Priority:
+      type: string
+      enum: [urgent, high, medium, low]
+    Impact:
+      type: string
+      enum: [high, medium, low]
+    Effort:
+      type: string
+      enum: [small, medium, large]
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    UserList:
+      type: object
+      additionalProperties: false
+      required: [users]
+      properties:
+        users:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+    NewIssue:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          description: 1 to 200 characters after trimming whitespace.
+        description:
+          type: [string, "null"]
+          maxLength: 10000
+        impact:
+          oneOf:
+            - $ref: "#/components/schemas/Impact"
+            - type: "null"
+    Issue:
+      type: object
+      additionalProperties: false
+      required:
+        - number
+        - title
+        - description
+        - status
+        - priority
+        - impact
+        - effort
+        - reporter
+        - assignee
+        - created_at
+      properties:
+        number:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+        description:
+          type: [string, "null"]
+        status:
+          $ref: "#/components/schemas/Status"
+        priority:
+          description: Null until a person sets it.
+          oneOf:
+            - $ref: "#/components/schemas/Priority"
+            - type: "null"
+        impact:
+          description: Null when the reporter did not state it.
+          oneOf:
+            - $ref: "#/components/schemas/Impact"
+            - type: "null"
+        effort:
+          description: Null until a triager estimates it.
+          oneOf:
+            - $ref: "#/components/schemas/Effort"
+            - type: "null"
+        reporter:
+          $ref: "#/components/schemas/User"
+        assignee:
+          description: Null while unassigned.
+          oneOf:
+            - $ref: "#/components/schemas/User"
+            - type: "null"
+        created_at:
+          type: string
+          format: date-time
+    IssueList:
+      type: object
+      additionalProperties: false
+      required: [issues, empty_message]
+      properties:
+        issues:
+          type: array
+          items:
+            $ref: "#/components/schemas/Issue"
+        empty_message:
+          description: What to show when the list is empty; null otherwise.
+          type: [string, "null"]
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - bad_request
+                - unauthenticated
+                - not_found
+                - invalid
+                - unassigned
+                - unavailable
+                - internal
+            field:
+              description: The request field at fault, when there is one.
+              type: string
+            message:
+              type: string

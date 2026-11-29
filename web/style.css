@@ -1,0 +1,187 @@
+:root {
+	color-scheme: light dark;
+	--bg: light-dark(#f7f7f5, #16181c);
+	--surface: light-dark(#ffffff, #1f2227);
+	--text: light-dark(#1c1e21, #e6e8eb);
+	--muted: light-dark(#666c75, #9aa1ab);
+	--line: light-dark(#dcdfe4, #353a42);
+	--accent: light-dark(#2f5fd0, #8fb0ff);
+	--ok: light-dark(#1d7a46, #6fd39b);
+	--error: light-dark(#b3261e, #ff9a92);
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--text);
+	font:
+		15px / 1.45 system-ui,
+		sans-serif;
+}
+
+header,
+main {
+	max-width: 72rem;
+	margin: 0 auto;
+	padding: 1rem;
+}
+
+header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+
+h1,
+h2 {
+	margin: 0;
+}
+
+h1 {
+	font-size: 1.4rem;
+}
+
+h2 {
+	font-size: 1rem;
+	grid-column: 1 / -1;
+}
+
+input,
+select,
+textarea,
+button {
+	font: inherit;
+	color: inherit;
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	padding: 0.35rem 0.5rem;
+}
+
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+#new-issue {
+	display: grid;
+	grid-template-columns: 2fr 3fr 1fr auto;
+	align-items: end;
+	gap: 0.75rem;
+	padding: 1rem;
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: 8px;
+}
+
+#new-issue label {
+	display: grid;
+	gap: 0.25rem;
+	color: var(--muted);
+	font-size: 0.85rem;
+}
+
+#new-issue :is(input, select, textarea) {
+	width: 100%;
+	color: var(--text);
+}
+
+textarea {
+	resize: vertical;
+}
+
+button {
+	cursor: pointer;
+}
+
+button[type="submit"],
+#views button[aria-pressed="true"] {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--surface);
+}
+
+#notice {
+	margin: 1rem 0 0;
+	padding: 0.5rem 0.75rem;
+	border-radius: 6px;
+	border: 1px solid currentColor;
+}
+
+#notice.ok {
+	color: var(--ok);
+}
+
+#notice.error {
+	color: var(--error);
+}
+
+#views {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin: 1.25rem 0 0.75rem;
+}
+
+#list {
+	overflow-x: auto;
+	background: var(--surface);
+	border: 1px solid var(--line);
+	border-radius: 8px;
+}
+
+table {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+th,
+td {
+	padding: 0.5rem 0.75rem;
+	text-align: left;
+	white-space: nowrap;
+	border-bottom: 1px solid var(--line);
+}
+
+td[data-column="Title"] {
+	white-space: normal;
+	min-width: 10rem;
+}
+
+tbody tr:last-child td {
+	border-bottom: 0;
+}
+
+th {
+	color: var(--muted);
+	font-size: 0.8rem;
+	font-weight: 600;
+}
+
+.not-set,
+.hint,
+.empty {
+	color: var(--muted);
+}
+
+.not-set {
+	font-style: italic;
+}
+
+.empty {
+	margin: 0;
+	padding: 2rem 1rem;
+	text-align: center;
+}
+
+@media (max-width: 48rem) {
+	#new-issue {
+		grid-template-columns: 1fr;
+	}
+}

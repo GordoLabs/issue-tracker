@@ -1,0 +1,93 @@
+# The issue tracker for development, end to end: Postgres, migrations,
+# development users, the API (which also serves the screen) and a telemetry
+# backend.
+#
+#   docker compose -f tenants/issue-tracker/deploy/compose.yaml up --build
+#
+# Screen and API   http://localhost:8080
+# Grafana          http://localhost:3000   (traces, metrics)
+#
+# The passwords below are development defaults. Set POSTGRES_PASSWORD and
+# APP_DB_PASSWORD in the environment for anything else.
+name: issue-tracker
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: issue_tracker
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-issue_tracker_app}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./db-init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${DB_PORT:-54329}:5432"
+    healthcheck:
+      # Over TCP: during first start the entrypoint runs a socket-only server.
+      test:
+        ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d issue_tracker"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    image: ghcr.io/amacneil/dbmate:2
+    command: ["--no-dump-schema", "--migrations-dir", "/migrations", "up"]
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/issue_tracker?sslmode=disable
+    volumes:
+      - ../../../migrations:/migrations:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Development users to act as. Not a migration: a real deployment gets its
+  # users from sign-in, and these ids would work as credentials (ADR-0004).
+  seed:
+    image: postgres:17-alpine
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/dev-seed/users.sql"]
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGDATABASE: issue_tracker
+    volumes:
+      - ./dev-seed:/dev-seed:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    build:
+      context: ../../..
+      dockerfile: tenants/issue-tracker/deploy/Dockerfile
+    environment:
+      DATABASE_URL: postgres://issue_tracker_app:${APP_DB_PASSWORD:-issue_tracker_app}@db:5432/issue_tracker
+      PORT: "8080"
+      OTEL_SERVICE_NAME: issue-tracker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Grafana with Tempo, Prometheus and Loki behind one OTLP endpoint.
+  telemetry:
+    image: grafana/otel-lgtm:0.41.2
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+
+volumes:
+  db-data:
