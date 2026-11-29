@@ -40,7 +40,7 @@ jobs:
       # The platform repository is public: the job's own token can read it.
       - uses: actions/checkout@v5
         with:
-          repository: GordoLabs/fias
+          repository: GordoLabs/vias
           ref: ${{ steps.platform.outputs.tag }}
           path: .platform
       - uses: pnpm/action-setup@v4

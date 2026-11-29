@@ -24,6 +24,6 @@ test("contracts/openapi.gen.ts is what the contract generates", () => {
 	assert.equal(
 		readFileSync(here("../contracts/openapi.gen.ts"), "utf8"),
 		readFileSync(fresh, "utf8"),
-		"run `pnpm --filter @fias/issue-tracker generate` and commit the result",
+		"run `pnpm --filter @vias/issue-tracker generate` and commit the result",
 	);
 });

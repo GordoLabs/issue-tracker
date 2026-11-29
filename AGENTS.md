@@ -1,6 +1,6 @@
 # Issue tracker
 
-**Purpose:** Our own issue tracker, the first app built on the fias platform. This repository is the app; the platform (Core, packs, the check CLI, the skills) is a separate repository pinned by tag.
+**Purpose:** Our own issue tracker, the first app built on the vias platform. This repository is the app; the platform (Core, packs, the check CLI, the skills) is a separate repository pinned by tag.
 
 **Status:** one slice, built end to end in TypeScript on Hono, Drizzle, React and Vitest. Every requirement in `SPEC.md` is active.
 
