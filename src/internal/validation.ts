@@ -1,9 +1,17 @@
+import {
+	effortValues,
+	impactValues,
+	priorityValues,
+	type SchemaImpact,
+	statusValues,
+} from "../../contracts/openapi.gen.ts";
 import { ApiError, invalid } from "./errors.ts";
 
-export const STATUSES = ["open", "in_progress", "done"] as const;
-export const PRIORITIES = ["urgent", "high", "medium", "low"] as const;
-export const IMPACTS = ["high", "medium", "low"] as const;
-export const EFFORTS = ["small", "medium", "large"] as const;
+// The allowed values come from the contract, through the generated file.
+export const STATUSES = statusValues;
+export const PRIORITIES = priorityValues;
+export const IMPACTS = impactValues;
+export const EFFORTS = effortValues;
 
 export const TITLE_MAX = 200;
 export const DESCRIPTION_MAX = 10_000;
@@ -45,10 +53,11 @@ export function oneOf<T extends string>(
 	throw invalid(field, `${field} must be one of: ${allowed.join(", ")}`);
 }
 
+/** A `NewIssue` from the contract, after trimming and with absent fields as null. */
 export interface NewIssue {
 	title: string;
 	description: string | null;
-	impact: (typeof IMPACTS)[number] | null;
+	impact: SchemaImpact | null;
 }
 
 export function newIssue(body: Body): NewIssue {

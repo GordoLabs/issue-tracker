@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, beforeEach, test } from "node:test";
+import { afterAll, beforeAll, beforeEach, test } from "vitest";
 import {
 	type Harness,
 	type Issue,
@@ -9,10 +9,10 @@ import {
 } from "../helpers.ts";
 
 let h: Harness;
-before(async () => {
+beforeAll(async () => {
 	h = await startHarness();
 });
-after(() => h?.close());
+afterAll(() => h?.close());
 beforeEach(() => h.reset());
 
 /** Creates an issue as the reporter and returns it. */

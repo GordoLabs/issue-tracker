@@ -8,10 +8,16 @@
 		"erasableSyntaxOnly": true,
 		"verbatimModuleSyntax": true,
 		"allowImportingTsExtensions": true,
-		"allowJs": true,
-		"checkJs": true,
-		"types": ["node"],
-		"skipLibCheck": true
+		"types": ["node", "vite/client"],
+		"skipLibCheck": true,
+		"jsx": "react-jsx"
 	},
-	"include": ["src", "tests", "web"]
+	"include": [
+		"src",
+		"tests",
+		"web/src",
+		"web/vite.config.ts",
+		"vitest.config.ts",
+		"contracts"
+	]
 }

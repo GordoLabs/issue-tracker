@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { NOT_SET, renderList, UNASSIGNED } from "../../web/view.js";
-import type { Issue, User } from "../helpers.ts";
+import { renderToStaticMarkup } from "react-dom/server";
+import { test } from "vitest";
+import type {
+	Issue,
+	IssueList as List,
+	User,
+	View,
+} from "../../web/src/api.ts";
+import { IssueList, NOT_SET, UNASSIGNED } from "../../web/src/IssueList.tsx";
 
 const rosa: User = { id: "00000000-0000-4000-8000-000000000001", name: "Rosa" };
 const asha: User = { id: "00000000-0000-4000-8000-000000000004", name: "Asha" };
@@ -22,6 +28,17 @@ const issue = (overrides: Partial<Issue> = {}): Issue => ({
 
 const list = (...issues: Issue[]) => ({ issues, empty_message: null });
 
+/** The list as React renders it, without a browser. */
+const renderList = (view: View, issueList: List, users: User[]) =>
+	renderToStaticMarkup(
+		<IssueList
+			view={view}
+			list={issueList}
+			users={users}
+			onChange={() => {}}
+		/>,
+	);
+
 /** The cells of one rendered row, by column heading. */
 function cells(html: string, number: number): Record<string, string> {
 	const row = html.match(
@@ -35,7 +52,8 @@ function cells(html: string, number: number): Record<string, string> {
 	);
 }
 
-const text = (html: string) => html.replace(/<[^>]+>/g, "");
+const text = (html: string) =>
+	html.replace(/<[^>]+>/g, "").replaceAll("&#x27;", "'");
 /** What a select currently shows. */
 const selected = (html: string) =>
 	html.match(/<option [^>]*\bselected\b[^>]*>([^<]*)</)?.[1];
@@ -51,7 +69,10 @@ test("[ISSUES-R006] impact and effort sit beside the priority control, set or no
 	);
 
 	const unset = cells(html, 1);
-	assert.match(unset.Priority, /<select data-number="1" data-field="priority"/);
+	assert.match(
+		unset.Priority,
+		/<select data-field="priority" aria-label="Priority of #1"/,
+	);
 	assert.equal(selected(unset.Priority), NOT_SET);
 	assert.equal(text(unset.Impact), NOT_SET);
 	assert.equal(selected(unset.Effort), NOT_SET);
@@ -168,7 +189,7 @@ test("[ISSUES-R017] an empty list renders its message, not a table", () => {
 		const html = renderList(view, { issues: [], empty_message: message }, [
 			rosa,
 		]);
-		assert.equal(text(html), message.replace("'", "&#39;"));
+		assert.equal(text(html), message);
 		assert.doesNotMatch(html, /<table/);
 	}
 });

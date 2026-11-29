@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { connect } from "node:net";
-import { after, before, test } from "node:test";
+import { afterAll, beforeAll, test } from "vitest";
 import { type Harness, startHarness } from "./helpers.ts";
 
 let h: Harness;
-before(async () => {
+beforeAll(async () => {
 	h = await startHarness();
 });
-after(() => h?.close());
+afterAll(() => h?.close());
 
 /** Sends raw bytes and resolves with whatever comes back before the socket goes quiet. */
 function raw(request: string, waitMs: number): Promise<string> {

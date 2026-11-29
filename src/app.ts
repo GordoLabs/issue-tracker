@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { serveStatic } from "@hono/node-server/serve-static";
 import {
 	context,
 	propagation,
@@ -7,9 +8,12 @@ import {
 	SpanStatusCode,
 	trace,
 } from "@opentelemetry/api";
+import { type Context, Hono } from "hono";
+import { routePath } from "hono/route";
 import type { Pool } from "pg";
-import { asUser, type Db, noUser, type User } from "./internal/db.ts";
-import { ApiError } from "./internal/errors.ts";
+import type { SchemaHealth, SchemaUserList } from "../contracts/openapi.gen.ts";
+import { asUser, connect, type Db, type User } from "./internal/db.ts";
+import { ApiError, noUser } from "./internal/errors.ts";
 import {
 	assignedTo,
 	backlog,
@@ -37,244 +41,66 @@ import {
 } from "./internal/validation.ts";
 
 const MAX_BODY_BYTES = 1_000_000;
+const WEB_DIST = fileURLToPath(new URL("../web/dist", import.meta.url));
 
-interface Reply {
-	status: number;
-	body: unknown;
-}
-
-interface Request {
-	params: Record<string, string>;
-	/** The parsed JSON body; empty for a GET. */
-	body: Body;
-}
-
-type Handler = (db: Db, user: User, request: Request) => Promise<Reply>;
-
-const ok = (body: unknown): Reply => ({ status: 200, body });
-
-async function readJson(req: IncomingMessage): Promise<Body> {
-	const chunks: Buffer[] = [];
-	let size = 0;
-	for await (const chunk of req) {
-		size += chunk.length;
-		if (size > MAX_BODY_BYTES) {
-			throw new ApiError(400, "bad_request", "the body is too large");
-		}
-		chunks.push(chunk);
-	}
-	try {
-		return asObject(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-	} catch (error) {
-		if (error instanceof ApiError) throw error;
-		throw new ApiError(400, "bad_request", "the body must be valid JSON");
-	}
-}
-
-const STATIC_FILES: Record<string, [file: string, type: string]> = {
-	"/": ["index.html", "text/html; charset=utf-8"],
-	"/app.js": ["app.js", "text/javascript; charset=utf-8"],
-	"/view.js": ["view.js", "text/javascript; charset=utf-8"],
-	"/style.css": ["style.css", "text/css; charset=utf-8"],
-};
+type Env = { Variables: { errorCode?: string } };
 
 export interface AppOptions {
 	pool: Pool;
 	log?: Log;
 }
 
-/** The request listener: the API under `/api`, the screen at `/`. */
+async function readJson(c: Context): Promise<Body> {
+	const text = await c.req.text();
+	if (Buffer.byteLength(text) > MAX_BODY_BYTES) {
+		throw new ApiError(400, "bad_request", "the body is too large");
+	}
+	try {
+		return asObject(JSON.parse(text));
+	} catch (error) {
+		if (error instanceof ApiError) throw error;
+		throw new ApiError(400, "bad_request", "the body must be valid JSON");
+	}
+}
+
+/** The Hono app: the API under `/api`, the built screen everywhere else. */
 export function createApp({ pool, log = jsonLog }: AppOptions) {
+	const database = connect(pool);
 	const duration = requestDuration();
 	const created = issuesCreated();
+	const app = new Hono<Env>();
 
-	/** Routes that act as the current user, each in one transaction. */
-	const routes: [method: string, pattern: string, handler: Handler][] = [
-		[
-			"POST",
-			"/api/issues",
-			async (db, _user, request) => {
-				const issue = await createIssue(db, newIssue(request.body));
-				created.add(1, { impact: issue.impact ?? "not_set" });
-				return { status: 201, body: issue };
-			},
-		],
-		["GET", "/api/issues/backlog", async (db) => ok(await backlog(db))],
-		[
-			"GET",
-			"/api/issues/assigned-to-me",
-			async (db, user) => ok(await assignedTo(db, user)),
-		],
-		[
-			"GET",
-			"/api/issues/reported-by-me",
-			async (db, user) => ok(await reportedBy(db, user)),
-		],
-		[
-			"PUT",
-			"/api/issues/{number}/effort",
-			async (db, _user, { params, body }) => {
-				const effort = oneOf(body, "effort", EFFORTS);
-				return ok(await setField(db, params.number, "effort", effort));
-			},
-		],
-		[
-			"PUT",
-			"/api/issues/{number}/priority",
-			async (db, _user, { params, body }) => {
-				const priority = oneOf(body, "priority", PRIORITIES);
-				return ok(await setField(db, params.number, "priority", priority));
-			},
-		],
-		[
-			"PUT",
-			"/api/issues/{number}/assignee",
-			async (db, _user, { params, body }) => {
-				const assignee = body.assignee;
-				return ok(
-					await setField(db, params.number, "assignee", String(assignee)),
-				);
-			},
-		],
-		[
-			"PUT",
-			"/api/issues/{number}/status",
-			async (db, _user, { params, body }) => {
-				const status = oneOf(body, "status", STATUSES);
-				return ok(await setField(db, params.number, "status", status));
-			},
-		],
-	];
-
-	const compiled = routes.map(([method, pattern, handler]) => ({
-		method,
-		pattern,
-		handler,
-		regex: new RegExp(`^${pattern.replace(/\{(\w+)\}/g, "(?<$1>[^/]+)")}$`),
-	}));
-
-	const webDir = new URL("../web/", import.meta.url);
-	const staticFiles = new Map(
-		Object.entries(STATIC_FILES).map(([path, [file, type]]) => [
-			path,
-			{ type, content: readFileSync(new URL(file, webDir)) },
-		]),
-	);
-
-	async function respond(
-		req: IncomingMessage,
-		path: string,
-	): Promise<Reply | { type: string; content: Buffer }> {
-		const method = req.method ?? "GET";
-		if (method === "GET" && path === "/healthz") {
-			try {
-				await pool.query("SELECT 1");
-			} catch {
-				throw new ApiError(503, "unavailable", "the database is unreachable");
-			}
-			return ok({ status: "ok" });
-		}
-		if (method === "GET" && path === "/api/users") {
-			return ok({ users: await listUsers(pool) });
-		}
-		const file = method === "GET" ? staticFiles.get(path) : undefined;
-		if (file) return file;
-
-		for (const route of compiled) {
-			if (route.method !== method) continue;
-			const match = route.regex.exec(path);
-			if (!match) continue;
-			// Reject a caller with no plausible identity, then read the whole
-			// body, and only then take a connection: a slow or absent body must
-			// never hold a transaction open.
-			const userId = req.headers["x-user-id"];
-			if (!isUuid(userId)) throw noUser();
-			const request: Request = {
-				params: match.groups ?? {},
-				body: method === "GET" ? {} : await readJson(req),
-			};
-			return asUser(pool, userId, (db, user) =>
-				route.handler(db, user, request),
-			);
-		}
-		throw new ApiError(404, "not_found", `no route for ${method} ${path}`);
-	}
-
-	const routeOf = (method: string, path: string) =>
-		path === "/healthz" || path === "/api/users" || staticFiles.has(path)
-			? path
-			: (compiled.find((r) => r.method === method && r.regex.test(path))
-					?.pattern ?? "unmatched");
-
-	/** Never rejects into Node: an unhandled rejection would end the process. */
-	return function app(req: IncomingMessage, res: ServerResponse): void {
-		handle(req, res).catch((error) => {
-			log({ level: "error", message: `unhandled: ${String(error)}` });
-			if (res.headersSent) res.destroy();
-			else
-				sendJson(
-					res,
-					500,
-					new ApiError(500, "internal", "something went wrong").body(),
-				);
-		});
+	/** `/api/issues/:number/status` as the contract writes it, or a fixed label. */
+	const routeOf = (c: Context) => {
+		const path = routePath(c);
+		if (path === "/*") return c.res.status === 404 ? "unmatched" : "static";
+		return path.endsWith("*") ? "unmatched" : path.replace(/:(\w+)/g, "{$1}");
 	};
 
-	async function handle(
-		req: IncomingMessage,
-		res: ServerResponse,
-	): Promise<void> {
+	// One span, one duration measurement and one log line per request.
+	app.use(async (c, next) => {
 		const started = performance.now();
-		const method = req.method ?? "GET";
-		// Not `new URL`: it throws on targets such as `//`, which are simply
-		// paths no route matches.
-		const path = (req.url ?? "/").split(/[?#]/, 1)[0];
-		const route = routeOf(method, path);
-		const parent = propagation.extract(context.active(), req.headers);
+		const method = c.req.method;
+		const parent = propagation.extract(
+			context.active(),
+			Object.fromEntries(c.req.raw.headers),
+		);
 		const span = tracer().startSpan(
-			`${method} ${route}`,
+			method,
 			{
 				kind: SpanKind.SERVER,
-				attributes: {
-					"http.request.method": method,
-					"http.route": route,
-					"url.path": path,
-				},
+				attributes: { "http.request.method": method, "url.path": c.req.path },
 			},
 			parent,
 		);
-
 		await context.with(trace.setSpan(parent, span), async () => {
-			let status = 500;
-			let errorCode: string | undefined;
-			try {
-				const reply = await respond(req, path);
-				if ("content" in reply) {
-					status = 200;
-					res.writeHead(200, {
-						"content-type": reply.type,
-						"cache-control": "no-cache",
-					});
-					res.end(reply.content);
-				} else {
-					status = reply.status;
-					sendJson(res, reply.status, reply.body);
-				}
-			} catch (thrown) {
-				const error =
-					thrown instanceof ApiError
-						? thrown
-						: new ApiError(500, "internal", "something went wrong");
-				status = error.status;
-				errorCode = error.code;
-				if (!(thrown instanceof ApiError)) {
-					span.recordException(thrown as Error);
-					log({ level: "error", message: String(thrown), method, route });
-				}
-				sendJson(res, error.status, error.body());
-			}
-
+			await next();
+			const route = routeOf(c);
+			const status = c.res.status;
+			const errorCode = c.get("errorCode");
 			const seconds = (performance.now() - started) / 1000;
+			span.updateName(`${method} ${route}`);
+			span.setAttribute("http.route", route);
 			span.setAttribute("http.response.status_code", status);
 			if (errorCode) span.setAttribute("error.type", errorCode);
 			if (status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
@@ -294,13 +120,121 @@ export function createApp({ pool, log = jsonLog }: AppOptions) {
 			});
 		});
 		span.end();
-	}
-}
-
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-	res.writeHead(status, {
-		"content-type": "application/json; charset=utf-8",
-		"cache-control": "no-store",
 	});
-	res.end(JSON.stringify(body));
+
+	app.onError((thrown, c) => {
+		const error =
+			thrown instanceof ApiError
+				? thrown
+				: new ApiError(500, "internal", "something went wrong");
+		if (!(thrown instanceof ApiError)) {
+			trace.getActiveSpan()?.recordException(thrown);
+			log({ level: "error", message: String(thrown) });
+		}
+		c.set("errorCode", error.code);
+		c.header("cache-control", "no-store");
+		return c.json(error.body(), error.status);
+	});
+
+	app.get("/healthz", async (c) => {
+		try {
+			await pool.query("SELECT 1");
+		} catch {
+			throw new ApiError(503, "unavailable", "the database is unreachable");
+		}
+		return c.json({ status: "ok" } satisfies SchemaHealth);
+	});
+
+	const api = new Hono<Env>();
+	api.use(async (c, next) => {
+		await next();
+		c.header("cache-control", "no-store");
+	});
+
+	api.get("/users", async (c) =>
+		c.json({ users: await listUsers(database) } satisfies SchemaUserList),
+	);
+
+	/**
+	 * Runs `work` as the current user. It rejects a caller with no plausible
+	 * identity, then reads the whole body, and only then takes a connection: a
+	 * slow or absent body must never hold a transaction open.
+	 */
+	async function withUser<T>(
+		c: Context,
+		work: (db: Db, user: User, body: Body) => Promise<T>,
+	): Promise<T> {
+		const userId = c.req.header("x-user-id");
+		if (!isUuid(userId)) throw noUser();
+		const body = c.req.method === "GET" ? {} : await readJson(c);
+		return asUser(database, userId, (db, user) => work(db, user, body));
+	}
+
+	api.post("/issues", async (c) => {
+		const issue = await withUser(c, (db, user, body) =>
+			createIssue(db, user, newIssue(body)),
+		);
+		created.add(1, { impact: issue.impact ?? "not_set" });
+		return c.json(issue, 201);
+	});
+	api.get("/issues/backlog", async (c) =>
+		c.json(await withUser(c, (db) => backlog(db))),
+	);
+	api.get("/issues/assigned-to-me", async (c) =>
+		c.json(await withUser(c, assignedTo)),
+	);
+	api.get("/issues/reported-by-me", async (c) =>
+		c.json(await withUser(c, reportedBy)),
+	);
+
+	const number = (c: Context) => c.req.param("number") ?? "";
+	api.put("/issues/:number/effort", async (c) =>
+		c.json(
+			await withUser(c, (db, _user, body) =>
+				setField(db, number(c), "effort", oneOf(body, "effort", EFFORTS)),
+			),
+		),
+	);
+	api.put("/issues/:number/priority", async (c) =>
+		c.json(
+			await withUser(c, (db, _user, body) =>
+				setField(
+					db,
+					number(c),
+					"priority",
+					oneOf(body, "priority", PRIORITIES),
+				),
+			),
+		),
+	);
+	api.put("/issues/:number/assignee", async (c) =>
+		c.json(
+			await withUser(c, (db, _user, body) =>
+				setField(db, number(c), "assignee", String(body.assignee)),
+			),
+		),
+	);
+	api.put("/issues/:number/status", async (c) =>
+		c.json(
+			await withUser(c, (db, _user, body) =>
+				setField(db, number(c), "status", oneOf(body, "status", STATUSES)),
+			),
+		),
+	);
+
+	const unknownRoute = (c: Context) => {
+		throw new ApiError(
+			404,
+			"not_found",
+			`no route for ${c.req.method} ${c.req.path}`,
+		);
+	};
+	api.all("*", unknownRoute);
+	app.route("/api", api);
+
+	// The screen: whatever `pnpm build:web` put in web/dist.
+	if (existsSync(WEB_DIST)) app.get("/*", serveStatic({ root: WEB_DIST }));
+	app.notFound(unknownRoute);
+
+	return app;
 }

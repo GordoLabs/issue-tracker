@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
 import {
 	AggregationTemporality,
 	InMemoryMetricExporter,
@@ -9,6 +8,7 @@ import {
 	InMemorySpanExporter,
 	SimpleSpanProcessor,
 } from "@opentelemetry/sdk-trace";
+import { afterAll, beforeAll, test } from "vitest";
 import { startTelemetry } from "../src/internal/telemetry.ts";
 import { type Harness, startHarness } from "./helpers.ts";
 
@@ -23,7 +23,7 @@ const reader = new PeriodicExportingMetricReader({
 
 let stop: () => Promise<void>;
 let h: Harness;
-before(async () => {
+beforeAll(async () => {
 	// Before the app is created, as in server.ts.
 	stop = startTelemetry({
 		spanProcessors: [new SimpleSpanProcessor({ exporter: spans })],
@@ -31,7 +31,7 @@ before(async () => {
 	});
 	h = await startHarness();
 });
-after(async () => {
+afterAll(async () => {
 	await h?.close();
 	await stop?.();
 });

@@ -1,92 +1,106 @@
-import type { Db, User } from "./db.ts";
+import { and, asc, desc, eq, ne, type SQL, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import type {
+	SchemaIssue,
+	SchemaIssueList,
+} from "../../contracts/openapi.gen.ts";
+import type { Database, Db, User } from "./db.ts";
 import { ApiError, invalid, notFound } from "./errors.ts";
+import { issues, newIssues, users } from "./schema.ts";
 import { isUuid, type NewIssue } from "./validation.ts";
 
-export interface Issue {
-	number: number;
-	title: string;
-	description: string | null;
-	status: string;
-	priority: string | null;
-	impact: string | null;
-	effort: string | null;
-	reporter: User;
-	assignee: User | null;
-	created_at: string;
+export type Issue = SchemaIssue;
+export type IssueList = SchemaIssueList;
+
+const reporter = alias(users, "reporter");
+const assignee = alias(users, "assignee");
+
+/** Issues with reporter and assignee names, shaped as the contract's `Issue`. */
+async function select(
+	db: Db,
+	where: SQL | undefined,
+	...orderBy: SQL[]
+): Promise<Issue[]> {
+	const rows = await db
+		.select({
+			number: issues.number,
+			title: issues.title,
+			description: issues.description,
+			status: issues.status,
+			priority: issues.priority,
+			impact: issues.impact,
+			effort: issues.effort,
+			reporter: { id: reporter.id, name: reporter.name },
+			assigneeId: assignee.id,
+			assigneeName: assignee.name,
+			createdAt: issues.createdAt,
+		})
+		.from(issues)
+		.innerJoin(reporter, eq(reporter.id, issues.reporterId))
+		.leftJoin(assignee, eq(assignee.id, issues.assigneeId))
+		.where(where)
+		.orderBy(...orderBy);
+	return rows.map(({ assigneeId, assigneeName, createdAt, ...issue }) => ({
+		...issue,
+		assignee:
+			assigneeId === null || assigneeName === null
+				? null
+				: { id: assigneeId, name: assigneeName },
+		created_at: createdAt.toISOString(),
+	}));
 }
 
-export interface IssueList {
-	issues: Issue[];
-	empty_message: string | null;
+/** Drizzle wraps the driver's error; the Postgres code is on the cause. */
+function pgError(error: unknown): { code?: string; constraint?: string } {
+	const cause = (error as { cause?: unknown } | null)?.cause ?? error;
+	return typeof cause === "object" && cause !== null ? cause : {};
 }
 
-interface Row {
-	number: number;
-	title: string;
-	description: string | null;
-	status: string;
-	priority: string | null;
-	impact: string | null;
-	effort: string | null;
-	created_at: Date;
-	reporter_id: string;
-	reporter_name: string;
-	assignee_id: string | null;
-	assignee_name: string | null;
+export function listUsers(database: Database): Promise<User[]> {
+	return database
+		.select({ id: users.id, name: users.name })
+		.from(users)
+		.orderBy(asc(users.name), asc(users.id));
 }
 
-/** Issues from `source` (the table or a CTE) with reporter and assignee names. */
-const select = (source: string) => `
-	SELECT i.number, i.title, i.description, i.status, i.priority, i.impact,
-		i.effort, i.created_at, i.reporter_id, r.name AS reporter_name,
-		i.assignee_id, a.name AS assignee_name
-	FROM ${source} i
-	JOIN issue_tracker.users r ON r.id = i.reporter_id
-	LEFT JOIN issue_tracker.users a ON a.id = i.assignee_id`;
-
-const toIssue = (row: Row): Issue => ({
-	number: row.number,
-	title: row.title,
-	description: row.description,
-	status: row.status,
-	priority: row.priority,
-	impact: row.impact,
-	effort: row.effort,
-	reporter: { id: row.reporter_id, name: row.reporter_name },
-	assignee:
-		row.assignee_id === null || row.assignee_name === null
-			? null
-			: { id: row.assignee_id, name: row.assignee_name },
-	created_at: row.created_at.toISOString(),
-});
-
-const pgError = (error: unknown): { code?: string; constraint?: string } =>
-	typeof error === "object" && error !== null ? error : {};
-
-export async function listUsers(db: Db): Promise<User[]> {
-	const { rows } = await db.query<User>(
-		"SELECT id, name FROM issue_tracker.users ORDER BY name, id",
-	);
-	return rows;
-}
-
-/** The database sets number, reporter, status and creation time. */
-export async function createIssue(db: Db, input: NewIssue): Promise<Issue> {
-	const { rows } = await db.query<Row>(
-		`WITH created AS (
-			INSERT INTO issue_tracker.issues (title, description, impact)
-			VALUES ($1, $2, $3)
-			RETURNING *
-		) ${select("created")}`,
-		[input.title, input.description, input.impact],
-	);
-	return toIssue(rows[0]);
+/**
+ * The database sets number, reporter, status and creation time, and the
+ * insert returns them. One statement on purpose: the insert locks the issue
+ * counter until commit, so every extra round trip here would be time every
+ * other creation spends waiting.
+ */
+export async function createIssue(
+	db: Db,
+	reporter: User,
+	input: NewIssue,
+): Promise<Issue> {
+	const [created] = await db
+		.insert(newIssues)
+		.values(input)
+		.returning({
+			number: sql`"number"`.mapWith(issues.number),
+			title: newIssues.title,
+			description: newIssues.description,
+			status: sql`"status"`.mapWith(issues.status),
+			impact: newIssues.impact,
+			createdAt: sql`"created_at"`.mapWith(issues.createdAt),
+		});
+	const { createdAt, ...issue } = created;
+	return {
+		...issue,
+		// A new issue is always unprioritized, unestimated and unassigned.
+		priority: null,
+		effort: null,
+		reporter,
+		assignee: null,
+		created_at: createdAt.toISOString(),
+	};
 }
 
 const COLUMNS = {
 	effort: "effort",
 	priority: "priority",
-	assignee: "assignee_id",
+	assignee: "assigneeId",
 	status: "status",
 } as const;
 
@@ -101,16 +115,14 @@ export async function setField(
 	if (!/^[1-9]\d{0,8}$/.test(number)) throw notFound(`no issue #${number}`);
 	if (field === "assignee" && !isUuid(value)) throw unknownAssignee();
 	try {
-		const { rows } = await db.query<Row>(
-			`WITH changed AS (
-				UPDATE issue_tracker.issues SET ${COLUMNS[field]} = $2
-				WHERE number = $1
-				RETURNING *
-			) ${select("changed")}`,
-			[Number(number), value],
-		);
-		if (rows.length === 0) throw notFound(`no issue #${number}`);
-		return toIssue(rows[0]);
+		const changed = await db
+			.update(issues)
+			.set({ [COLUMNS[field]]: value })
+			.where(eq(issues.number, Number(number)))
+			.returning({ number: issues.number });
+		if (changed.length === 0) throw notFound(`no issue #${number}`);
+		const [issue] = await select(db, eq(issues.number, changed[0].number));
+		return issue;
 	} catch (error) {
 		const { code, constraint } = pgError(error);
 		if (code === "23503") throw unknownAssignee();
@@ -129,49 +141,46 @@ export async function setField(
 const unknownAssignee = () =>
 	invalid("assignee", "assignee must be the id of an existing user");
 
-async function list(
-	db: Db,
-	where: string,
-	orderBy: string,
-	parameters: unknown[],
-	emptyMessage: string,
-): Promise<IssueList> {
-	const { rows } = await db.query<Row>(
-		`${select("issue_tracker.issues")} WHERE ${where} ORDER BY ${orderBy}`,
-		parameters,
-	);
-	return {
-		issues: rows.map(toIssue),
-		empty_message: rows.length === 0 ? emptyMessage : null,
-	};
-}
+const list = (found: Issue[], emptyMessage: string): IssueList => ({
+	issues: found,
+	empty_message: found.length === 0 ? emptyMessage : null,
+});
+
+const unfinished = ne(issues.status, "done");
+const oldestFirst = [asc(issues.createdAt), asc(issues.number)];
 
 /** Unfinished issues assigned to the user, in priority order, unprioritized last. */
-export const assignedTo = (db: Db, user: User) =>
+export const assignedTo = async (db: Db, user: User) =>
 	list(
-		db,
-		"i.assignee_id = $1 AND i.status <> 'done'",
-		"i.priority NULLS LAST, i.created_at, i.number",
-		[user.id],
+		await select(
+			db,
+			and(eq(issues.assigneeId, user.id), unfinished),
+			sql`${issues.priority} ASC NULLS LAST`,
+			...oldestFirst,
+		),
 		"No issues assigned to you",
 	);
 
 /** Every issue the user reported, at any status, newest first. */
-export const reportedBy = (db: Db, user: User) =>
+export const reportedBy = async (db: Db, user: User) =>
 	list(
-		db,
-		"i.reporter_id = $1",
-		"i.created_at DESC, i.number DESC",
-		[user.id],
+		await select(
+			db,
+			eq(issues.reporterId, user.id),
+			desc(issues.createdAt),
+			desc(issues.number),
+		),
 		"You haven't reported any issues",
 	);
 
 /** Every unfinished issue: unprioritized first, oldest first, then by priority. */
-export const backlog = (db: Db) =>
+export const backlog = async (db: Db) =>
 	list(
-		db,
-		"i.status <> 'done'",
-		"i.priority NULLS FIRST, i.created_at, i.number",
-		[],
+		await select(
+			db,
+			unfinished,
+			sql`${issues.priority} ASC NULLS FIRST`,
+			...oldestFirst,
+		),
 		"No open issues",
 	);

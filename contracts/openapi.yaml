@@ -215,7 +215,7 @@ components:
       name: X-User-Id
       description: >-
         The id of the user making the request. A stand-in until core/auth
-        exists; see ADR-0004.
+        exists (ADR-0004).
   parameters:
     IssueNumber:
       name: number

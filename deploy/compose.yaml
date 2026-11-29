@@ -2,27 +2,26 @@
 # development users, the API (which also serves the screen) and a telemetry
 # backend.
 #
-#   docker compose -f tenants/issue-tracker/deploy/compose.yaml up --build
+# The database passwords are in secrets.dev.enc.env, encrypted with SOPS, and
+# reach Compose as environment variables. Nothing here has a default.
+#
+#   pnpm issue-tracker:up      (from the repository root), or
+#   tenants/issue-tracker/deploy/compose.sh up --build
 #
 # Screen and API   http://localhost:8080
 # Grafana          http://localhost:3000   (traces, metrics)
-#
-# The passwords below are development defaults. Set POSTGRES_PASSWORD and
-# APP_DB_PASSWORD in the environment for anything else.
 name: issue-tracker
 
 services:
   db:
     image: postgres:17-alpine
     environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?start the stack through sops, see the top of this file}
       POSTGRES_DB: issue_tracker
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-issue_tracker_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?start the stack through sops, see the top of this file}
     volumes:
       - db-data:/var/lib/postgresql/data
       - ./db-init:/docker-entrypoint-initdb.d:ro
-    ports:
-      - "127.0.0.1:${DB_PORT:-54329}:5432"
     healthcheck:
       # Over TCP: during first start the entrypoint runs a socket-only server.
       test:
@@ -35,7 +34,7 @@ services:
     image: ghcr.io/amacneil/dbmate:2
     command: ["--no-dump-schema", "--migrations-dir", "/migrations", "up"]
     environment:
-      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/issue_tracker?sslmode=disable
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?start the stack through sops, see the top of this file}@db:5432/issue_tracker?sslmode=disable
     volumes:
       - ../../../migrations:/migrations:ro
     depends_on:
@@ -50,7 +49,7 @@ services:
     environment:
       PGHOST: db
       PGUSER: postgres
-      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?start the stack through sops, see the top of this file}
       PGDATABASE: issue_tracker
     volumes:
       - ./dev-seed:/dev-seed:ro
@@ -63,7 +62,7 @@ services:
       context: ../../..
       dockerfile: tenants/issue-tracker/deploy/Dockerfile
     environment:
-      DATABASE_URL: postgres://issue_tracker_app:${APP_DB_PASSWORD:-issue_tracker_app}@db:5432/issue_tracker
+      DATABASE_URL: postgres://issue_tracker_app:${APP_DB_PASSWORD:?start the stack through sops, see the top of this file}@db:5432/issue_tracker
       PORT: "8080"
       OTEL_SERVICE_NAME: issue-tracker
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318

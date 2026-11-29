@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { after, before, test } from "node:test";
+import { afterAll, beforeAll, test } from "vitest";
 import { type Harness, startHarness } from "../helpers.ts";
 
 const REQUIREMENT = "ISSUES-R019";
@@ -21,7 +21,7 @@ function budget(): { p95Ms: number; concurrentUsers: number } {
 }
 
 let h: Harness;
-before(async () => {
+beforeAll(async () => {
 	h = await startHarness();
 	await h.admin.query("SELECT set_config('app.current_user_id', $1, false)", [
 		h.reporter.id,
@@ -40,7 +40,7 @@ before(async () => {
 		[h.assignee.id],
 	);
 });
-after(() => h?.close());
+afterAll(() => h?.close());
 
 test(`[${REQUIREMENT}] the API answers within its budget under concurrent load`, async () => {
 	const { p95Ms, concurrentUsers } = budget();

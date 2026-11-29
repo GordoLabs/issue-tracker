@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { serve } from "@hono/node-server";
 import pg from "pg";
 import { createApp } from "./app.ts";
 import { jsonLog, startTelemetryFromEnv } from "./internal/telemetry.ts";
@@ -14,12 +14,11 @@ const pool = new pg.Pool({
 	connectionString: databaseUrl,
 	max: Number(process.env.PG_POOL_MAX ?? 20),
 });
-const server = createServer(createApp({ pool }));
-const port = Number(process.env.PORT ?? 8080);
-
-server.listen(port, () => {
-	jsonLog({ level: "info", message: "listening", port });
-});
+const app = createApp({ pool });
+const server = serve(
+	{ fetch: app.fetch, port: Number(process.env.PORT ?? 8080) },
+	({ port }) => jsonLog({ level: "info", message: "listening", port }),
+);
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
 	process.once(signal, () => {
@@ -29,6 +28,5 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 			await stopTelemetry();
 			process.exit(0);
 		});
-		server.closeAllConnections();
 	});
 }

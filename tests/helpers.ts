@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { serve } from "@hono/node-server";
 import pg from "pg";
 import { createApp } from "../src/app.ts";
 import { assertInContract } from "./contract.ts";
@@ -9,7 +9,7 @@ import { assertInContract } from "./contract.ts";
 /** A superuser connection, used to create a throwaway database per test file. */
 const ADMIN_URL =
 	process.env.TEST_DATABASE_URL ??
-	"postgres://postgres:postgres@127.0.0.1:54329/postgres";
+	"postgres://postgres@127.0.0.1:54329/postgres";
 
 const MIGRATIONS = new URL("../../../migrations/", import.meta.url);
 const DEV_USERS = new URL("../deploy/dev-seed/users.sql", import.meta.url);
@@ -122,13 +122,20 @@ export async function startHarness(): Promise<Harness> {
 		await server.query("SELECT pg_advisory_unlock(20261129)");
 	}
 
+	let closeHttp = async () => {};
 	const pool = new pg.Pool({
 		connectionString: withDatabase(ADMIN_URL, database, TEST_ROLE),
 		max: 20,
 	});
-	const http = createServer(createApp({ pool, log: () => {} }));
-	await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-	const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+	const app = createApp({ pool, log: () => {} });
+	const address = await new Promise<AddressInfo>((resolve) => {
+		const listening = serve(
+			{ fetch: app.fetch, port: 0, hostname: "127.0.0.1" },
+			resolve,
+		);
+		closeHttp = () => new Promise((done) => listening.close(() => done()));
+	});
+	const url = `http://127.0.0.1:${address.port}`;
 
 	const as = (user: User | null): Client => {
 		const call = async (method: string, path: string, body?: unknown) => {
@@ -182,7 +189,7 @@ export async function startHarness(): Promise<Harness> {
 			);
 		},
 		async close() {
-			await new Promise((resolve) => http.close(resolve));
+			await closeHttp();
 			await pool.end();
 			await admin.end();
 			await server.query(`DROP DATABASE ${database} WITH (FORCE)`);
