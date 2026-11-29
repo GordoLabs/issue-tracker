@@ -39,7 +39,7 @@ test("requests that never send their body hold no database connection", async ()
 	// More stalled requests than the pool has connections.
 	const stalled = Array.from({ length: 30 }, () =>
 		raw(
-			`POST /api/issues HTTP/1.1\r\nHost: x\r\nX-User-Id: ${h.reporter.id}\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n`,
+			`POST /api/issues HTTP/1.1\r\nHost: x\r\nCookie: ${h.cookieOf(h.reporter)}\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n`,
 			1500,
 		),
 	);
@@ -52,4 +52,28 @@ test("requests that never send their body hold no database connection", async ()
 	assert.equal(reply.status, 201);
 	assert.ok(performance.now() - started < 1000, "the API stalled");
 	await Promise.all(stalled);
+});
+
+test("a change another site starts in a signed-in browser is refused", async () => {
+	const send = (origin: string) =>
+		fetch(`${h.url}/api/issues`, {
+			method: "POST",
+			// What a cross-site form can send without asking permission first.
+			headers: {
+				cookie: h.cookieOf(h.reporter),
+				"content-type": "text/plain",
+				origin,
+			},
+			body: JSON.stringify({ title: "Not my idea" }),
+		});
+	const refused = await send("https://evil.example");
+	assert.equal(refused.status, 403);
+	assert.equal((await refused.json()).error.code, "forbidden");
+	const { issues } = (await h.as(h.reporter).get("/api/issues/reported-by-me"))
+		.body;
+	assert.equal(
+		issues.some((issue: { title: string }) => issue.title === "Not my idea"),
+		false,
+	);
+	assert.equal((await send(h.url)).status, 201);
 });

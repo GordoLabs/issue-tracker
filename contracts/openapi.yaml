@@ -32,8 +32,7 @@ paths:
   /api/users:
     get:
       operationId: listUsers
-      summary: The users a client can act as or assign to
-      security: []
+      summary: The users an issue can be assigned to
       responses:
         "200":
           description: Every user, by name.
@@ -41,6 +40,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserList"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
   /api/issues:
     post:
       operationId: createIssue
@@ -62,6 +63,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/Invalid"
   /api/issues/backlog:
@@ -114,6 +117,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -141,6 +146,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -170,6 +177,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "422":
@@ -197,6 +206,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -211,11 +222,13 @@ components:
   securitySchemes:
     currentUser:
       type: apiKey
-      in: header
-      name: X-User-Id
+      in: cookie
+      name: better-auth.session_token
       description: >-
-        The id of the user making the request. A stand-in until core/auth
-        exists (ADR-0004).
+        The session of the signed-in user. A browser gets it by signing in at
+        /api/auth/sign-in/email and sends it back by itself. Sign-in, sign-out
+        and the session are core/auth's routes; their contract is
+        builtin.openapi.yaml in that module.
   parameters:
     IssueNumber:
       name: number
@@ -244,7 +257,13 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     Unauthenticated:
-      description: X-User-Id is missing or does not name a user.
+      description: Nobody is signed in.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: The request was started by another site. Nothing was changed.
       content:
         application/json:
           schema:
@@ -391,6 +410,7 @@ components:
               enum:
                 - bad_request
                 - unauthenticated
+                - forbidden
                 - not_found
                 - invalid
                 - unassigned

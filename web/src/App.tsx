@@ -5,11 +5,14 @@ import {
 } from "../../contracts/openapi.gen.ts";
 import {
 	createIssue,
+	currentUser,
 	type Field,
 	type IssueList as List,
 	listIssues,
 	listUsers,
 	setField,
+	signIn,
+	signOut,
 	type User,
 	type View,
 } from "./api.ts";
@@ -26,53 +29,38 @@ interface Notice {
 	text: string;
 }
 
-/** Remembering who you act as is a convenience; the page works without it. */
-const remembered = {
-	get(): string | null {
-		try {
-			return localStorage.getItem("issue-tracker.user");
-		} catch {
-			return null;
-		}
-	},
-	set(id: string) {
-		try {
-			localStorage.setItem("issue-tracker.user", id);
-		} catch {}
-	},
-};
-
 const message = (error: unknown) =>
 	error instanceof Error ? error.message : String(error);
 
 export function App() {
+	/** `undefined` until we know whether anyone is signed in. */
+	const [me, setMe] = useState<User | null | undefined>(undefined);
 	const [users, setUsers] = useState<User[]>([]);
-	const [userId, setUserId] = useState("");
 	const [view, setView] = useState<View>("backlog");
 	const [list, setList] = useState<List | null>(null);
 	const [notice, setNotice] = useState<Notice | null>(null);
 
 	useEffect(() => {
-		listUsers().then(
-			(found) => {
-				setUsers(found);
-				const saved = remembered.get();
-				setUserId(
-					found.find((user) => user.id === saved)?.id ?? found[0]?.id ?? "",
-				);
-			},
-			() =>
-				setNotice({
-					kind: "error",
-					text: "Could not load users. Is the API running?",
-				}),
-		);
+		currentUser().then(setMe, () => {
+			setMe(null);
+			setNotice({ kind: "error", text: "Is the API running?" });
+		});
 	}, []);
 
+	useEffect(() => {
+		if (!me) return;
+		listUsers().then(setUsers, (error) =>
+			setNotice({
+				kind: "error",
+				text: `Could not load users: ${message(error)}`,
+			}),
+		);
+	}, [me]);
+
 	const refresh = useCallback(async () => {
-		if (!userId) return;
+		if (!me) return;
 		try {
-			setList(await listIssues(view, userId));
+			setList(await listIssues(view));
 		} catch (error) {
 			setList(null);
 			setNotice({
@@ -80,7 +68,7 @@ export function App() {
 				text: `Could not load the list: ${message(error)}`,
 			});
 		}
-	}, [view, userId]);
+	}, [view, me]);
 
 	useEffect(() => {
 		refresh();
@@ -91,7 +79,7 @@ export function App() {
 		const form = event.currentTarget;
 		const data = new FormData(form);
 		try {
-			const issue = await createIssue(userId, {
+			const issue = await createIssue({
 				title: String(data.get("title") ?? ""),
 				description: String(data.get("description") ?? "") || null,
 				impact: (data.get("impact") || null) as SchemaImpact | null,
@@ -109,7 +97,7 @@ export function App() {
 
 	async function change(number: number, field: Field, value: string) {
 		try {
-			await setField(userId, number, field, value);
+			await setField(number, field, value);
 			setNotice({ kind: "ok", text: `Saved ${field} on #${number}` });
 		} catch (error) {
 			setNotice({ kind: "error", text: `#${number}: ${message(error)}` });
@@ -118,31 +106,94 @@ export function App() {
 		refresh();
 	}
 
+	async function submitSignIn(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		const data = new FormData(event.currentTarget);
+		try {
+			setMe(
+				await signIn(
+					String(data.get("email") ?? ""),
+					String(data.get("password") ?? ""),
+				),
+			);
+			setNotice(null);
+		} catch (error) {
+			setNotice({ kind: "error", text: message(error) });
+		}
+	}
+
+	async function leave() {
+		try {
+			await signOut();
+		} catch (error) {
+			setNotice({ kind: "error", text: message(error) });
+			return;
+		}
+		setMe(null);
+		setUsers([]);
+		setList(null);
+		setNotice(null);
+	}
+
+	if (me === undefined) return null;
+
+	if (me === null) {
+		return (
+			<>
+				<header>
+					<h1>Issues</h1>
+				</header>
+				<main>
+					{/* Keyed, so React never reuses its inputs for the other form. */}
+					<form key="sign-in" id="sign-in" onSubmit={submitSignIn}>
+						<h2>Sign in</h2>
+						<label>
+							Email
+							<input
+								name="email"
+								type="email"
+								required
+								autoComplete="username"
+							/>
+						</label>
+						<label>
+							Password
+							<input
+								name="password"
+								type="password"
+								required
+								autoComplete="current-password"
+							/>
+						</label>
+						<button type="submit">Sign in</button>
+					</form>
+					<p
+						id="notice"
+						className={notice?.kind}
+						aria-live="polite"
+						hidden={!notice}
+					>
+						{notice?.text}
+					</p>
+				</main>
+			</>
+		);
+	}
+
 	return (
 		<>
 			<header>
 				<h1>Issues</h1>
-				<label>
-					Acting as{" "}
-					<select
-						value={userId}
-						onChange={(event) => {
-							remembered.set(event.target.value);
-							setNotice(null);
-							setUserId(event.target.value);
-						}}
-					>
-						{users.map((user) => (
-							<option key={user.id} value={user.id}>
-								{user.name}
-							</option>
-						))}
-					</select>
-				</label>
+				<span id="who">
+					{me.name}{" "}
+					<button type="button" onClick={leave}>
+						Sign out
+					</button>
+				</span>
 			</header>
 
 			<main>
-				<form id="new-issue" onSubmit={submit}>
+				<form key="new-issue" id="new-issue" onSubmit={submit}>
 					<h2>Report an issue</h2>
 					<label>
 						Title

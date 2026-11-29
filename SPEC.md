@@ -48,8 +48,8 @@ Out of this slice. None of it should be built, stubbed, or modelled yet.
 
 ## Assumptions
 
-- Users already exist. Each has an `id` and a `name`. Development and test environments seed one per persona.
-- Every request is made by a known current user. The caller names that user in the `X-User-Id` header (ADR-0004); nothing verifies the claim, since sign-in is out of scope.
+- Users already exist. Each has an `id`, a `name` and an email they sign in with. Development and test environments seed one per persona.
+- Every request is made by a signed-in user. Signing in, signing out and the session are the platform's (`core/auth`, its requirements AUTH-R001 to R010); this app only asks it who is making a request (ADR-0004).
 - All users can see all issues and can perform every action on any issue. Ownership in the table above is convention, not enforcement.
 
 ## Data model
@@ -254,7 +254,7 @@ Estimating effort, setting priority, assigning or changing status on an issue nu
 
 ## Identity
 
-### ISSUES-R020: Nothing happens without a known current user
+### ISSUES-R020: Nothing happens without a signed-in user
 
 **Persona:** REPORTER, TRIAGER, PRODUCT-MANAGER, ASSIGNEE
 **Outcome:** Every issue and every change to one can be traced to a person, so nobody finds work that came from nowhere.
@@ -262,7 +262,7 @@ Estimating effort, setting priority, assigning or changing status on an issue nu
 **Status:** active
 **Why:** ADR-0004
 
-A request to create, change or list issues that names no user, or a user that does not exist, is rejected as unauthenticated and changes nothing. The database enforces the same rule with row-level security: without a known current user, no issue can be read, created or changed.
+A request to create, change or list issues, or to list users, that carries no session, a session that has been signed out of, or a session that was not issued by sign-in, is rejected as unauthenticated and changes nothing. The database enforces the same rule with row-level security: without a known current user, no issue can be read, created or changed.
 
 ## Performance
 

@@ -1,7 +1,7 @@
 import type { SchemaError } from "../../contracts/openapi.gen.ts";
 
 export type ErrorCode = SchemaError["error"]["code"];
-type Status = 400 | 401 | 404 | 409 | 422 | 500 | 503;
+type Status = 400 | 401 | 403 | 404 | 409 | 422 | 500 | 503;
 
 /** An error the API reports to the caller, as the contract's `Error` schema. */
 export class ApiError extends Error {
@@ -39,8 +39,7 @@ export const notFound = (message: string) =>
 	new ApiError(404, "not_found", message);
 
 export const noUser = () =>
-	new ApiError(
-		401,
-		"unauthenticated",
-		"send the id of the current user in the X-User-Id header",
-	);
+	new ApiError(401, "unauthenticated", "sign in first");
+
+export const crossSite = () =>
+	new ApiError(403, "forbidden", "this request came from another site");

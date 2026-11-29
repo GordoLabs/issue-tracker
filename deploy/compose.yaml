@@ -2,8 +2,12 @@
 # development users, the API (which also serves the screen) and a telemetry
 # backend.
 #
-# The database passwords are in secrets.dev.enc.env, encrypted with SOPS, and
-# reach Compose as environment variables. Nothing here has a default.
+# The database passwords, the secret that signs sessions and the development
+# users' password are in secrets.dev.enc.env, encrypted with SOPS, and reach
+# Compose as environment variables. Nothing here has a default.
+#
+# Needs the platform checkout in ../.platform (`pnpm platform`): the Core
+# migrations and the core/auth kit come from it.
 #
 #   pnpm up                    (from the repository root), or
 #   deploy/compose.sh up --build
@@ -18,10 +22,8 @@ services:
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?start the stack through sops, see the top of this file}
       POSTGRES_DB: issue_tracker
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?start the stack through sops, see the top of this file}
     volumes:
       - db-data:/var/lib/postgresql/data
-      - ./db-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       # Over TCP: during first start the entrypoint runs a socket-only server.
       test:
@@ -30,29 +32,62 @@ services:
       timeout: 3s
       retries: 30
 
-  migrate:
-    image: ghcr.io/amacneil/dbmate:2
-    command: ["--no-dump-schema", "--migrations-dir", "/migrations", "up"]
-    environment:
-      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?start the stack through sops, see the top of this file}@db:5432/issue_tracker?sslmode=disable
-    volumes:
-      - ../migrations:/migrations:ro
-    depends_on:
-      db:
-        condition: service_healthy
-
-  # Development users to act as. Not a migration: a real deployment gets its
-  # users from sign-in, and these ids would work as credentials (ADR-0004).
-  seed:
+  # The roles the API logs in as. Every start, so a data volume from before a
+  # role existed gets it too.
+  roles:
     image: postgres:17-alpine
-    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/dev-seed/users.sql"]
+    command:
+      - psql
+      - -v
+      - ON_ERROR_STOP=1
+      - -v
+      - app_password=${APP_DB_PASSWORD:?start the stack through sops, see the top of this file}
+      - -v
+      - auth_password=${AUTH_DB_PASSWORD:?start the stack through sops, see the top of this file}
+      - -f
+      - /roles/login-roles.sql
     environment:
       PGHOST: db
       PGUSER: postgres
       PGPASSWORD: ${POSTGRES_PASSWORD:?start the stack through sops, see the top of this file}
       PGDATABASE: issue_tracker
     volumes:
-      - ./dev-seed:/dev-seed:ro
+      - ./roles:/roles:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Core's migrations and the app's own, as one stream in timestamp order.
+  migrate:
+    image: ghcr.io/amacneil/dbmate:2
+    command:
+      - --no-dump-schema
+      - --migrations-dir
+      - /platform-migrations
+      - --migrations-dir
+      - /migrations
+      - up
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?start the stack through sops, see the top of this file}@db:5432/issue_tracker?sslmode=disable
+    volumes:
+      - ../.platform/migrations:/platform-migrations:ro
+      - ../migrations:/migrations:ro
+    depends_on:
+      roles:
+        condition: service_completed_successfully
+
+  # Development users to sign in as (deploy/dev-seed/users.ts). Not a
+  # migration: a real deployment must not be handed four working sign-ins.
+  seed:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["node", "deploy/dev-seed/users.ts"]
+    environment:
+      AUTH_DATABASE_URL: postgres://issue_tracker_auth:${AUTH_DB_PASSWORD:?start the stack through sops, see the top of this file}@db:5432/issue_tracker
+      AUTH_SECRET: ${AUTH_SECRET:?start the stack through sops, see the top of this file}
+      PUBLIC_URL: http://localhost:${API_PORT:-8080}
+      DEV_USER_PASSWORD: ${DEV_USER_PASSWORD:?start the stack through sops, see the top of this file}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -63,6 +98,9 @@ services:
       dockerfile: deploy/Dockerfile
     environment:
       DATABASE_URL: postgres://issue_tracker_app:${APP_DB_PASSWORD:?start the stack through sops, see the top of this file}@db:5432/issue_tracker
+      AUTH_DATABASE_URL: postgres://issue_tracker_auth:${AUTH_DB_PASSWORD:?start the stack through sops, see the top of this file}@db:5432/issue_tracker
+      AUTH_SECRET: ${AUTH_SECRET:?start the stack through sops, see the top of this file}
+      PUBLIC_URL: http://localhost:${API_PORT:-8080}
       PORT: "8080"
       OTEL_SERVICE_NAME: issue-tracker
       OTEL_EXPORTER_OTLP_ENDPOINT: http://telemetry:4318

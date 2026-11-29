@@ -1,10 +1,13 @@
-# Build from the repository root:
+# Build from the repository root, after `pnpm platform`:
 #   docker build -f deploy/Dockerfile .
 FROM node:24-slim AS base
 WORKDIR /app
 RUN corepack enable
 # Manifests first, so the dependency layers are reused until they change.
-COPY package.json pnpm-lock.yaml .pnpmfile.cjs ./
+# The Core kits are workspace packages in the platform checkout (.platform/,
+# put there by `pnpm platform` before building).
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.cjs ./
+COPY .platform/core/auth/package.json .platform/core/auth/
 
 # The screen: a Vite build of the React app.
 FROM base AS web
@@ -16,8 +19,10 @@ RUN pnpm build
 FROM base
 ENV NODE_ENV=production
 RUN pnpm install --frozen-lockfile --prod
+COPY .platform/core/auth/typescript .platform/core/auth/typescript
 COPY contracts contracts
 COPY src src
+COPY deploy/dev-seed deploy/dev-seed
 COPY --from=web /app/web/dist web/dist
 
 USER node

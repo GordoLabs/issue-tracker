@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { createBuiltinAuthenticator } from "@fias/auth";
 import { serve } from "@hono/node-server";
 import pg from "pg";
+import { DEV_USERS, seedDevUsers } from "../deploy/dev-seed/users.ts";
 import { createApp } from "../src/app.ts";
 import type { Log } from "../src/internal/telemetry.ts";
 import { assertInContract } from "./contract.ts";
@@ -12,9 +14,15 @@ const ADMIN_URL =
 	process.env.TEST_DATABASE_URL ??
 	"postgres://postgres@127.0.0.1:54329/postgres";
 
-const MIGRATIONS = new URL("../migrations/", import.meta.url);
-const DEV_USERS = new URL("../deploy/dev-seed/users.sql", import.meta.url);
+/** Core's migrations and the app's own run as one stream, in timestamp order. */
+const MIGRATION_DIRECTORIES = [
+	new URL("../.platform/migrations/", import.meta.url),
+	new URL("../migrations/", import.meta.url),
+];
 const TEST_ROLE = "issue_tracker_test";
+/** The password of every development user, in the tests. */
+export const DEV_PASSWORD = "a test password";
+const AUTH_SECRET = "test-only-secret-".padEnd(40, "x");
 
 export interface User {
 	id: string;
@@ -55,8 +63,19 @@ export interface Harness {
 	triager: User;
 	productManager: User;
 	assignee: User;
-	/** A client acting as the user, or as nobody. Every reply is checked against the contract. */
+	/** A client signed in as the user, or as nobody. Every reply is checked against the contract. */
 	as(user: User | null): Client;
+	/** A client sending this `Cookie` header, whatever it holds. */
+	withCookie(cookie: string): Client;
+	/** The `Cookie` header of the user's session, for requests made by hand. */
+	cookieOf(user: User): string;
+	/** Signs in and returns the reply and the `Cookie` header of the new session. */
+	signIn(
+		email: string,
+		password: string,
+	): Promise<{ status: number; cookie: string }>;
+	/** Ends the session the `Cookie` header carries. */
+	signOut(cookie: string): Promise<void>;
 	/** Runs SQL as the API's database role: no ownership, row-level security applies. */
 	asAppRole<T>(work: (client: pg.PoolClient) => Promise<T>): Promise<T>;
 	/** Runs SQL as the superuser, to arrange data a test needs in bulk. */
@@ -105,13 +124,14 @@ export async function startHarness(
 	// must not create them at the same moment.
 	await server.query("SELECT pg_advisory_lock(20261129)");
 	try {
-		for (const file of readdirSync(MIGRATIONS).sort()) {
-			if (!file.endsWith(".sql")) continue;
-			await admin.query(
-				upSection(readFileSync(new URL(file, MIGRATIONS), "utf8")),
-			);
+		const migrations = MIGRATION_DIRECTORIES.flatMap((directory) =>
+			readdirSync(directory)
+				.filter((file) => file.endsWith(".sql"))
+				.map((file) => ({ file, url: new URL(file, directory) })),
+		).sort((a, b) => a.file.localeCompare(b.file));
+		for (const { url } of migrations) {
+			await admin.query(upSection(readFileSync(url, "utf8")));
 		}
-		await admin.query(readFileSync(DEV_USERS, "utf8"));
 		// The tests log in as a member of the API's role, so they get exactly
 		// its privileges and policies without touching its password.
 		await admin.query(`
@@ -126,27 +146,67 @@ export async function startHarness(
 		await server.query("SELECT pg_advisory_unlock(20261129)");
 	}
 
+	// Listen first: sign-in is bound to the address the app is reached at.
 	let closeHttp = async () => {};
-	const pool = new pg.Pool({
-		connectionString: withDatabase(ADMIN_URL, database, TEST_ROLE),
-		max: 20,
-	});
-	const app = createApp({ pool, log: options.log ?? (() => {}) });
+	let app: ReturnType<typeof createApp> | undefined;
 	const address = await new Promise<AddressInfo>((resolve) => {
 		const listening = serve(
-			{ fetch: app.fetch, port: 0, hostname: "127.0.0.1" },
+			{
+				fetch: (request) =>
+					app?.fetch(request) ?? new Response(null, { status: 503 }),
+				port: 0,
+				hostname: "127.0.0.1",
+			},
 			resolve,
 		);
 		closeHttp = () => new Promise((done) => listening.close(() => done()));
 	});
 	const url = `http://127.0.0.1:${address.port}`;
 
-	const as = (user: User | null): Client => {
+	const pool = new pg.Pool({
+		connectionString: withDatabase(ADMIN_URL, database, TEST_ROLE),
+		max: 20,
+	});
+	// Sign-in's own connections act as the role a deployment gives it.
+	const authPool = new pg.Pool({
+		connectionString: withDatabase(ADMIN_URL, database),
+		options: "-c role=issue_tracker_auth",
+		max: 20,
+	});
+	const auth = createBuiltinAuthenticator({
+		pool: authPool,
+		secret: AUTH_SECRET,
+		baseUrl: url,
+	});
+	await seedDevUsers(auth, DEV_PASSWORD);
+	app = createApp({ pool, auth, origin: url, log: options.log ?? (() => {}) });
+
+	const authCall = (path: string, cookie: string, body: unknown = {}) =>
+		fetch(`${url}${auth.basePath}${path}`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				origin: url,
+				...(cookie ? { cookie } : {}),
+			},
+			body: JSON.stringify(body),
+		});
+	const signIn = async (email: string, password: string) => {
+		const response = await authCall("/sign-in/email", "", { email, password });
+		await response.arrayBuffer();
+		const cookie = response.headers
+			.getSetCookie()
+			.map((set) => set.split(";")[0])
+			.join("; ");
+		return { status: response.status, cookie };
+	};
+
+	const withCookie = (cookie: string): Client => {
 		const call = async (method: string, path: string, body?: unknown) => {
 			const response = await fetch(url + path, {
 				method,
 				headers: {
-					...(user ? { "x-user-id": user.id } : {}),
+					...(cookie ? { cookie } : {}),
 					...(body === undefined ? {} : { "content-type": "application/json" }),
 				},
 				body: body === undefined ? undefined : JSON.stringify(body),
@@ -162,22 +222,36 @@ export async function startHarness(
 		};
 	};
 
-	const { users } = (await as(null).get("/api/users")).body as {
-		users: User[];
+	// One session per development user, signed in once.
+	const { rows } = await admin.query<User & { email: string }>(
+		"SELECT id, name, email FROM auth.users",
+	);
+	const cookies = new Map<string, string>();
+	const seeded = async (index: number): Promise<User> => {
+		const { email } = DEV_USERS[index];
+		const row = rows.find((candidate) => candidate.email === email);
+		if (!row) throw new Error(`development user ${email} is missing`);
+		const { status, cookie } = await signIn(email, DEV_PASSWORD);
+		if (status !== 200) throw new Error(`${email} could not sign in`);
+		cookies.set(row.id, cookie);
+		return { id: row.id, name: row.name };
 	};
-	const seeded = (suffix: string) => {
-		const user = users.find((candidate) => candidate.id.endsWith(suffix));
-		if (!user) throw new Error(`seeded user ...${suffix} is missing`);
-		return user;
-	};
+	const cookieOf = (user: User) => cookies.get(user.id) ?? "";
+	const as = (user: User | null) => withCookie(user ? cookieOf(user) : "");
 
 	return {
 		url,
-		reporter: seeded("01"),
-		triager: seeded("02"),
-		productManager: seeded("03"),
-		assignee: seeded("04"),
+		reporter: await seeded(0),
+		triager: await seeded(1),
+		productManager: await seeded(2),
+		assignee: await seeded(3),
 		as,
+		withCookie,
+		cookieOf,
+		signIn,
+		async signOut(cookie) {
+			await (await authCall("/sign-out", cookie)).arrayBuffer();
+		},
 		admin,
 		async asAppRole(work) {
 			const client = await pool.connect();
@@ -195,6 +269,7 @@ export async function startHarness(
 		async close() {
 			await closeHttp();
 			await pool.end();
+			await authPool.end();
 			await admin.end();
 			await server.query(`DROP DATABASE ${database} WITH (FORCE)`);
 			await server.end();

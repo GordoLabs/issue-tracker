@@ -48,7 +48,7 @@ test("a request is traced, joined to the caller's trace, and timed", async () =>
 	const traceId = "0af7651916cd43dd8448eb211c80319c";
 	const response = await fetch(`${h.url}/api/issues/backlog`, {
 		headers: {
-			"x-user-id": h.productManager.id,
+			cookie: h.cookieOf(h.productManager),
 			traceparent: `00-${traceId}-b7ad6b7169203331-01`,
 		},
 	});
@@ -91,7 +91,7 @@ test("a request's log record carries its fields and its span's trace", async () 
 	const response = await fetch(`${h.url}/api/issues/999/status`, {
 		method: "PUT",
 		headers: {
-			"x-user-id": h.assignee.id,
+			cookie: h.cookieOf(h.assignee),
 			"content-type": "application/json",
 			traceparent: `00-${traceId}-00f067aa0ba902b7-01`,
 		},
@@ -138,7 +138,10 @@ test("a failed request is traced with its error and the route template", async (
 	spans.reset();
 	const response = await fetch(`${h.url}/api/issues/999/status`, {
 		method: "PUT",
-		headers: { "x-user-id": h.assignee.id, "content-type": "application/json" },
+		headers: {
+			cookie: h.cookieOf(h.assignee),
+			"content-type": "application/json",
+		},
 		body: JSON.stringify({ status: "done" }),
 	});
 	assert.equal(response.status, 404);

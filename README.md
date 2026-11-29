@@ -3,8 +3,8 @@
 The issue tracker: the first app built on the [fias](https://github.com/GordoLabs/fias) platform. Start with [AGENTS.md](AGENTS.md).
 
 ```bash
+pnpm platform   # the pinned platform (checks, skills, Core kits) into .platform/
 pnpm install
-pnpm platform   # the pinned platform (checks, skills) into .platform/
 pnpm db:up      # Postgres for the tests; needs Docker
 pnpm test
 pnpm check

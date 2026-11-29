@@ -1,0 +1,6 @@
+# Core kits come from the pinned platform checkout as workspace packages
+# (ADR-0005). They are linked, not copied, so Node runs their TypeScript
+# sources directly, which it refuses to do for anything inside node_modules.
+# Run `pnpm platform` before `pnpm install`.
+packages:
+  - .platform/core/auth
