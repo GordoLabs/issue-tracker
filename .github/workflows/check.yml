@@ -37,12 +37,11 @@ jobs:
         id: platform
         run: |
           echo "tag=$(sed -n 's/.*"tag": *"\([^"]*\)".*/\1/p' platform.json)" >> "$GITHUB_OUTPUT"
-      # The platform repository is private: PLATFORM_TOKEN is a token that can read it.
+      # The platform repository is public: the job's own token can read it.
       - uses: actions/checkout@v5
         with:
           repository: GordoLabs/fias
           ref: ${{ steps.platform.outputs.tag }}
-          token: ${{ secrets.PLATFORM_TOKEN }}
           path: .platform
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5

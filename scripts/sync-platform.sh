@@ -5,7 +5,7 @@
 #
 #   pnpm platform
 #
-# PLATFORM_REPOSITORY overrides the repository URL, for CI or an HTTPS clone.
+# PLATFORM_REPOSITORY overrides the repository URL, for a fork or an SSH clone.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 field() { sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$root/platform.json"; }
