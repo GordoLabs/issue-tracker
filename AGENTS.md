@@ -36,6 +36,7 @@ pnpm issue-tracker:up      # the whole stack: http://localhost:8080, Grafana on 
 - Requirements live in `SPEC.md`; every active one needs a passing test tagged `[ISSUES-Rnnn]`.
 - Code other modules must not import goes under an `internal/` directory.
 - The database is the last line for every rule it can express. The API connects as `issue_tracker_app`, which owns nothing; give that role a new privilege only in a migration, and only the narrowest one.
+- Log through `jsonLog` (or the `log` the app was given), never `console` or stdout directly: it writes the stdout line and emits the OpenTelemetry log record that reaches Loki, both with the trace id. Traces, metrics and logs are exported over OTLP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 - Every query on issues runs through `asUser`, which sets the current user for the transaction.
 - A handler reads and validates the whole request before `asUser` takes a connection. A slow or missing body must never hold a transaction open.
 - Creating an issue stays one statement: it holds the counter lock until commit (ADR-0004).
@@ -54,7 +55,7 @@ Each stands in for a module that is not built and goes when the module arrives (
 | Identity: the unverified `X-User-Id` header                                                    | `src/app.ts`, `src/internal/db.ts`            | `core/auth`             |
 | The `issue_tracker.users` table and the development users                                      | the schema migration, `deploy/dev-seed/`      | `core/auth`             |
 | Row-level security conventions: `current_user_id()`, `is_known_user()`, the non-owner app role | the schema migration, `src/internal/db.ts`    | `core/data`             |
-| OpenTelemetry bootstrap, request span, duration metric, JSON log                               | `src/internal/telemetry.ts`, `src/app.ts`     | the TypeScript template |
+| OpenTelemetry bootstrap, request span, duration metric, log (a stdout line and a log record)   | `src/internal/telemetry.ts`, `src/app.ts`     | the TypeScript template |
 | The screen's components and styles                                                             | `web/src/`                                    | `core/ui-kit`           |
 
 ## Decisions

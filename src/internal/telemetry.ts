@@ -1,17 +1,25 @@
 import {
 	context,
 	type Histogram,
+	logs,
 	metrics,
 	propagation,
+	SeverityNumber,
 	type Span,
 	SpanStatusCode,
 	trace,
 } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
+import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-http";
 import { OTLPMetricExporter } from "@opentelemetry/exporter-metrics-otlp-http";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { resourceFromAttributes } from "@opentelemetry/resources";
+import {
+	BatchLogRecordProcessor,
+	LoggerProvider,
+	type LogRecordProcessor,
+} from "@opentelemetry/sdk-logs";
 import {
 	MeterProvider,
 	type MetricReader,
@@ -28,11 +36,13 @@ export const SERVICE_NAME = "issue-tracker";
 export interface TelemetryOptions {
 	spanProcessors: SpanProcessor[];
 	metricReaders: MetricReader[];
+	logRecordProcessors: LogRecordProcessor[];
 }
 
 /**
  * Registers the OpenTelemetry providers and returns a function that flushes
- * and stops them. Until this is called every span and metric is a no-op.
+ * and stops them. Until this is called every span, metric and log record is a
+ * no-op; `jsonLog` still writes its line to stdout.
  */
 export function startTelemetry(options: TelemetryOptions): () => Promise<void> {
 	const resource = resourceFromAttributes({
@@ -46,27 +56,34 @@ export function startTelemetry(options: TelemetryOptions): () => Promise<void> {
 		resource,
 		readers: options.metricReaders,
 	});
+	const loggerProvider = new LoggerProvider({
+		resource,
+		processors: options.logRecordProcessors,
+	});
 	const contextManager = new AsyncLocalStorageContextManager().enable();
 
 	context.setGlobalContextManager(contextManager);
 	propagation.setGlobalPropagator(new W3CTraceContextPropagator());
 	trace.setGlobalTracerProvider(tracerProvider);
 	metrics.setGlobalMeterProvider(meterProvider);
+	logs.setGlobalLoggerProvider(loggerProvider);
 
 	return async () => {
 		await Promise.allSettled([
 			tracerProvider.shutdown(),
 			meterProvider.shutdown(),
+			loggerProvider.shutdown(),
 		]);
 		trace.disable();
 		metrics.disable();
+		logs.disable();
 		propagation.disable();
 		context.disable();
 	};
 }
 
 /**
- * Exports traces and metrics over OTLP/HTTP when OTEL_EXPORTER_OTLP_ENDPOINT
+ * Exports traces, metrics and logs over OTLP/HTTP when OTEL_EXPORTER_OTLP_ENDPOINT
  * is set. The exporters read the endpoint and headers from the standard
  * OTEL_EXPORTER_OTLP_* variables.
  */
@@ -83,6 +100,9 @@ export function startTelemetryFromEnv(): () => Promise<void> {
 					process.env.OTEL_METRIC_EXPORT_INTERVAL ?? 15_000,
 				),
 			}),
+		],
+		logRecordProcessors: [
+			new BatchLogRecordProcessor({ exporter: new OTLPLogExporter() }),
 		],
 	});
 }
@@ -127,7 +147,26 @@ export async function inSpan<T>(
 
 export type Log = (entry: Record<string, unknown>) => void;
 
-/** One JSON object per line on stdout, carrying the trace id when there is one. */
+const SEVERITY: Record<string, SeverityNumber> = {
+	debug: SeverityNumber.DEBUG,
+	info: SeverityNumber.INFO,
+	warn: SeverityNumber.WARN,
+	error: SeverityNumber.ERROR,
+};
+
+const attributeValue = (value: unknown): string | number | boolean =>
+	typeof value === "string" ||
+	typeof value === "number" ||
+	typeof value === "boolean"
+		? value
+		: JSON.stringify(value);
+
+/**
+ * One JSON object per line on stdout, and the same entry as an OpenTelemetry
+ * log record: `message` is the body, `level` the severity, every other field
+ * an attribute. Both carry the active span's trace and span ids; the record
+ * takes them from the active context.
+ */
 export const jsonLog: Log = (entry) => {
 	const spanContext = trace.getActiveSpan()?.spanContext();
 	process.stdout.write(
@@ -139,4 +178,17 @@ export const jsonLog: Log = (entry) => {
 				: {}),
 		})}\n`,
 	);
+
+	const { level, message, ...fields } = entry;
+	const severityText = typeof level === "string" ? level : "info";
+	logs.getLogger(SERVICE_NAME).emit({
+		severityNumber: SEVERITY[severityText] ?? SeverityNumber.UNSPECIFIED,
+		severityText,
+		body: attributeValue(message ?? ""),
+		attributes: Object.fromEntries(
+			Object.entries(fields)
+				.filter(([, value]) => value !== undefined && value !== null)
+				.map(([key, value]) => [key, attributeValue(value)]),
+		),
+	});
 };

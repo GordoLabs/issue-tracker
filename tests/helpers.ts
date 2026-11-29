@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import pg from "pg";
 import { createApp } from "../src/app.ts";
+import type { Log } from "../src/internal/telemetry.ts";
 import { assertInContract } from "./contract.ts";
 
 /** A superuser connection, used to create a throwaway database per test file. */
@@ -79,7 +80,10 @@ const withDatabase = (url: string, database: string, user?: string) => {
 const upSection = (sql: string) =>
 	sql.split("-- migrate:down")[0].replace("-- migrate:up", "");
 
-export async function startHarness(): Promise<Harness> {
+/** `log` defaults to silence; pass the app's own to test what it emits. */
+export async function startHarness(
+	options: { log?: Log } = {},
+): Promise<Harness> {
 	const server = new pg.Client({ connectionString: ADMIN_URL });
 	try {
 		await server.connect();
@@ -127,7 +131,7 @@ export async function startHarness(): Promise<Harness> {
 		connectionString: withDatabase(ADMIN_URL, database, TEST_ROLE),
 		max: 20,
 	});
-	const app = createApp({ pool, log: () => {} });
+	const app = createApp({ pool, log: options.log ?? (() => {}) });
 	const address = await new Promise<AddressInfo>((resolve) => {
 		const listening = serve(
 			{ fetch: app.fetch, port: 0, hostname: "127.0.0.1" },

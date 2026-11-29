@@ -9,7 +9,7 @@
 #   tenants/issue-tracker/deploy/compose.sh up --build
 #
 # Screen and API   http://localhost:8080
-# Grafana          http://localhost:3000   (traces, metrics)
+# Grafana          http://localhost:3000   (traces, metrics, logs)
 name: issue-tracker
 
 services:
