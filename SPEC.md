@@ -6,4 +6,276 @@ prefix: ISSUES
 
 # Issue tracker tenant spec
 
-No requirements yet. Add each one as `### ISSUES-R001: <title>` under a `##` section, in the format described in `checks/AGENTS.md`.
+A thin slice: create an issue, feed and set its priority, assign it, move it through statuses, and list it. Personas are in `personas/`. Every requirement is `proposed` until it has a passing test tagged with its ID.
+
+## Scope
+
+Seven capabilities, end to end:
+
+1. Create an issue, with customer impact
+2. Estimate effort
+3. Set priority
+4. Assign an issue to a user
+5. Change status
+6. List my issues (assigned to me, or reported by me)
+7. List the backlog
+
+## Status and priority by persona
+
+Status and priority are the two features every persona depends on. Each has one owner; the others feed it or read it.
+
+| Persona         | Status                                 | Priority                                      |
+| --------------- | -------------------------------------- | --------------------------------------------- |
+| REPORTER        | Reads it on issues they reported       | Feeds it: records customer impact at creation |
+| TRIAGER         | Reads it in the backlog                | Feeds it: records an effort estimate          |
+| PRODUCT-MANAGER | Reads it in the backlog                | Owns it: sets it from impact and effort       |
+| ASSIGNEE        | Owns it: moves their issues through it | Reads it: their list is ordered by it         |
+
+## Non-goals
+
+Out of this slice. None of it should be built, stubbed, or modelled yet.
+
+- Custom statuses or priorities, and any history of changes to them
+- A computed or suggested priority
+- Editing title, description, or impact after creation; deleting an issue
+- Unassigning (an issue goes from unassigned to assigned, then only between assignees)
+- Clearing a priority or an effort estimate once set (they can be changed, not removed)
+- Comments, labels, due dates, attachments
+- Projects, teams, or any grouping of issues
+- Search, user-chosen filters or sort orders, pagination
+- Notifications
+- Sign-up, user management, roles, and permissions
+
+## Assumptions
+
+- Users already exist (seeded). Each has an `id` and a `name`.
+- Every request is made by a known current user. How identity is established is left to the implementation.
+- All users can see all issues and can perform every action on any issue. Ownership in the table above is convention, not enforcement.
+
+## Data model
+
+**User**
+
+| Field  | Type       | Notes        |
+| ------ | ---------- | ------------ |
+| `id`   | identifier |              |
+| `name` | string     | Display name |
+
+**Issue**
+
+| Field         | Type         | Notes                                                            |
+| ------------- | ------------ | ---------------------------------------------------------------- |
+| `number`      | integer      | Sequential from 1, unique, never reused. Shown as `#12`.         |
+| `title`       | string       | Required. 1–200 characters after trimming whitespace.            |
+| `description` | string       | Optional. Up to 10,000 characters. Plain text.                   |
+| `reporter`    | User         | Set to the current user at creation. Immutable.                  |
+| `assignee`    | User or none | None at creation.                                                |
+| `status`      | enum         | `open`, `in_progress`, `done`. `open` at creation.               |
+| `priority`    | enum or none | `urgent`, `high`, `medium`, `low`. None at creation.             |
+| `impact`      | enum or none | `high`, `medium`, `low`. Reporter's input. Set at creation only. |
+| `effort`      | enum or none | `small`, `medium`, `large`. Triager's input. None at creation.   |
+| `created_at`  | timestamp    | Set at creation. Immutable.                                      |
+
+**Priority order**, used by every list: `urgent`, `high`, `medium`, `low`, with ties broken by `created_at`, oldest first.
+
+## Creating issues
+
+### ISSUES-R001: Creating an issue records it under a number
+
+**Persona:** REPORTER
+**Outcome:** A reporter knows the problem is saved and has a number to quote back to the customer.
+**Kind:** behavior
+**Status:** proposed
+
+Creating an issue with a valid title saves it with the next sequential number, the current user as reporter, status `open`, no assignee, no priority, no effort, and the creation time. The response includes the issue and its number.
+
+### ISSUES-R002: An issue needs a valid title
+
+**Persona:** REPORTER
+**Outcome:** A reporter is told exactly what to fix when a report cannot be saved, and no half-made issue is left behind.
+**Kind:** behavior
+**Status:** proposed
+
+The title is trimmed of leading and trailing whitespace before saving. A title that is missing, empty or whitespace-only is rejected with a message naming the title field. A title over 200 characters or a description over 10,000 characters is rejected with a message stating the limit. A rejected request creates no issue and consumes no number.
+
+### ISSUES-R003: A reporter can state customer impact
+
+**Persona:** REPORTER, PRODUCT-MANAGER
+**Outcome:** A product manager can see how badly customers are hurt without asking the reporter.
+**Kind:** behavior
+**Status:** proposed
+
+An issue can be created with an impact of `high`, `medium` or `low`. Leaving it out is not an error and saves the issue with no impact. Any other value is rejected with a message listing the allowed values.
+
+## Prioritizing
+
+### ISSUES-R004: A triager can estimate effort
+
+**Persona:** TRIAGER, PRODUCT-MANAGER
+**Outcome:** A product manager can weigh the cost of a fix against its impact without asking the triager.
+**Kind:** behavior
+**Status:** proposed
+
+An issue's effort can be set to `small`, `medium` or `large`, and setting it again replaces it. Any other value is rejected with a message listing the allowed values, leaving the issue unchanged. Setting effort does not change priority, status or assignee.
+
+### ISSUES-R005: A product manager can set priority
+
+**Persona:** PRODUCT-MANAGER
+**Outcome:** A product manager decides what the team works on first.
+**Kind:** behavior
+**Status:** proposed
+
+An issue's priority can be set to `urgent`, `high`, `medium` or `low`, and setting it again replaces it. It can be set at any status, whether or not impact or effort has been recorded. Any other value is rejected with a message listing the allowed values, leaving the issue unchanged. Setting priority does not change status or assignee.
+
+### ISSUES-R006: Impact and effort are shown wherever priority is set
+
+**Persona:** PRODUCT-MANAGER
+**Outcome:** A product manager never prioritizes blind.
+**Kind:** behavior
+**Status:** proposed
+
+Wherever a priority can be set, the issue's impact and effort are shown alongside it. One that has not been recorded is shown as explicitly not set.
+
+### ISSUES-R007: Priority is only ever set by a person
+
+**Persona:** PRODUCT-MANAGER
+**Outcome:** A product manager can trust that every priority is a decision someone made.
+**Kind:** behavior
+**Status:** proposed
+
+The system never sets or changes a priority on its own. Recording or changing impact or effort leaves priority as it was.
+
+## Assigning
+
+### ISSUES-R008: An issue can be assigned to any user
+
+**Persona:** TRIAGER
+**Outcome:** A triager can give an issue a clear owner.
+**Kind:** behavior
+**Status:** proposed
+
+Any user can assign any issue to any existing user, including themselves, and the issue then shows that user as assignee. An unknown user is rejected with a message naming the assignee field, leaving the assignee unchanged. Assigning does not change status or priority.
+
+### ISSUES-R009: An issue has at most one assignee
+
+**Persona:** TRIAGER, ASSIGNEE
+**Outcome:** There is never doubt about who owns an issue after a reassignment.
+**Kind:** behavior
+**Status:** proposed
+
+Assigning an issue that already has an assignee replaces them. Assigning it to its current assignee succeeds and changes nothing.
+
+## Status
+
+### ISSUES-R010: An issue moves freely between statuses
+
+**Persona:** ASSIGNEE
+**Outcome:** An assignee can show where their work stands without being asked.
+**Kind:** behavior
+**Status:** proposed
+
+An issue's status can be changed from any of `open`, `in_progress` and `done` to any other, which covers starting, finishing, putting work back and reopening. Setting the status it already has succeeds and changes nothing. Any other value is rejected with a message listing the allowed values, leaving the issue unchanged. Changing status does not change priority or assignee.
+
+### ISSUES-R011: Work in progress has an owner
+
+**Persona:** TRIAGER, ASSIGNEE
+**Outcome:** A triager never finds an issue marked in progress that nobody is working on.
+**Kind:** behavior
+**Status:** proposed
+
+Moving an unassigned issue to `in_progress` is rejected with a message saying the issue must be assigned first.
+
+## Lists
+
+### ISSUES-R012: My assigned list shows only my unfinished issues
+
+**Persona:** ASSIGNEE
+**Outcome:** An assignee sees exactly what they are on the hook for, with nothing stale.
+**Kind:** behavior
+**Status:** proposed
+
+The list returns every issue whose assignee is the current user and whose status is not `done`, and no others. An issue reassigned away from the user or marked `done` no longer appears. One reassigned to the user, or reopened while assigned to them, does.
+
+### ISSUES-R013: My assigned list is in priority order
+
+**Persona:** ASSIGNEE
+**Outcome:** An assignee always knows which issue to pick up next.
+**Kind:** behavior
+**Status:** proposed
+
+The list is in priority order, with unprioritized issues last. Each entry shows number, title, status, priority, reporter name and creation time.
+
+### ISSUES-R014: A reporter can list the issues they reported
+
+**Persona:** REPORTER
+**Outcome:** A reporter can tell a customer where their problem stands.
+**Kind:** behavior
+**Status:** proposed
+
+The list returns every issue whose reporter is the current user, at any status including `done`, and no others, newest first. Each entry shows number, title, status, priority, assignee name or "Unassigned", and creation time.
+
+### ISSUES-R015: The backlog lists every unfinished issue
+
+**Persona:** PRODUCT-MANAGER, TRIAGER
+**Outcome:** A product manager and a triager work from one view of everything still to be done.
+**Kind:** behavior
+**Status:** proposed
+
+The backlog returns every issue whose status is not `done`, whoever reported it or is assigned to it. Each entry shows number, title, status, priority, impact, effort, reporter name, and assignee name or "Unassigned". A value that has not been recorded is shown as explicitly not set.
+
+### ISSUES-R016: The backlog puts undecided issues first
+
+**Persona:** PRODUCT-MANAGER
+**Outcome:** A new issue that needs a priority is never buried under ones that have one.
+**Kind:** behavior
+**Status:** proposed
+
+Unprioritized issues come first, oldest first. The rest follow in priority order.
+
+### ISSUES-R017: An empty list says so
+
+**Persona:** REPORTER, ASSIGNEE, PRODUCT-MANAGER, TRIAGER
+**Outcome:** Nobody mistakes "nothing to show" for something being broken.
+**Kind:** behavior
+**Status:** proposed
+
+A list with nothing to show returns an empty list and an explicit empty state, not an error: "No issues assigned to you", "You haven't reported any issues" or "No open issues".
+
+## Errors
+
+### ISSUES-R018: An unknown issue is reported as not found
+
+**Persona:** TRIAGER, PRODUCT-MANAGER, ASSIGNEE
+**Outcome:** A mistyped issue number is caught instead of silently changing nothing.
+**Kind:** behavior
+**Status:** proposed
+
+Estimating effort, setting priority, assigning or changing status on an issue number that does not exist is rejected as not found.
+
+## End-to-end check
+
+The slice is done when this passes:
+
+1. The reporter creates "Checkout button unresponsive on mobile" with impact `high`. It gets `#1`, status `open`, no assignee, no priority, no effort.
+2. The reporter creates "Typo on pricing page" with impact `low`. It gets `#2`.
+3. The product manager lists the backlog: `#1` then `#2`, both unprioritized, each showing its impact and effort not set.
+4. The triager sets effort on `#1` to `small` and on `#2` to `small`.
+5. The product manager sets `#2` to `low`, then `#1` to `urgent`. The backlog now lists `#1` then `#2`.
+6. The assignee tries to move `#1` to `in_progress`: rejected, the issue is unassigned.
+7. The triager assigns `#1` and `#2` to the assignee.
+8. The assignee lists issues assigned to them: `#1` then `#2`.
+9. The assignee moves `#1` to `in_progress`. The reporter lists issues they reported: `#2` then `#1`, with `#1` showing `in_progress`, `urgent` and its assignee.
+10. The assignee moves `#1` to `done`. Their list shows only `#2`. The backlog shows only `#2`. The reporter's list still shows both, with `#1` as `done`.
+11. The triager reassigns `#2` to the reporter. The assignee's list is empty. The reporter's assigned list shows `#2`.
+
+## Open questions
+
+Decisions made to keep the slice thin. Each is cheap to revisit.
+
+- **Feedback is structured, not free text.** The reporter's feedback is `impact` and the triager's is `effort`, one value each. Neither can explain their reasoning, since comments are out of scope.
+- **Impact is fixed at creation.** If the reporter omits it or the situation changes, it cannot be corrected, because editing is out of scope.
+- **Priority ownership is not enforced.** The product manager owns priority by convention; anyone can set it. Enforcing it means introducing roles.
+- **Status ownership is not enforced either.** Anyone can change any issue's status, not only its assignee.
+- **Status changes are unrestricted.** Any status can move to any other. The only rule is that `in_progress` needs an assignee.
+- **No unassign.** Once assigned, an issue always has an owner.
+- **Done issues are only visible to their reporter.** They leave the backlog and the assignee's list, and there is no archive view.
