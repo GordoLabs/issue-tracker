@@ -40,7 +40,7 @@ jobs:
       # The platform repository is private: PLATFORM_TOKEN is a token that can read it.
       - uses: actions/checkout@v5
         with:
-          repository: GordoLabs/fias
+          repository: GordoLabs/vias
           ref: ${{ steps.platform.outputs.tag }}
           token: ${{ secrets.PLATFORM_TOKEN }}
           path: .platform

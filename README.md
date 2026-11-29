@@ -1,6 +1,6 @@
 # issue-tracker
 
-The issue tracker: the first app built on the [fias](https://github.com/GordoLabs/fias) platform. Start with [AGENTS.md](AGENTS.md).
+The issue tracker: the first app built on the [vias](https://github.com/GordoLabs/vias) platform. Start with [AGENTS.md](AGENTS.md).
 
 ```bash
 pnpm install
