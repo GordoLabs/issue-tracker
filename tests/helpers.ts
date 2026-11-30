@@ -55,8 +55,12 @@ export interface Harness {
 	triager: User;
 	productManager: User;
 	assignee: User;
-	/** A client acting as the user, or as nobody. Every reply is checked against the contract. */
-	as(user: User | null): Client;
+	/**
+	 * A client acting as the user, or as nobody. Every reply is checked against
+	 * the contract, unless `checkContract` is false: then the caller checks the
+	 * replies itself, as the performance test does once its clock has stopped.
+	 */
+	as(user: User | null, options?: { checkContract?: boolean }): Client;
 	/** Runs SQL as the API's database role: no ownership, row-level security applies. */
 	asAppRole<T>(work: (client: pg.PoolClient) => Promise<T>): Promise<T>;
 	/** Runs SQL as the superuser, to arrange data a test needs in bulk. */
@@ -141,7 +145,7 @@ export async function startHarness(
 	});
 	const url = `http://127.0.0.1:${address.port}`;
 
-	const as = (user: User | null): Client => {
+	const as: Harness["as"] = (user, { checkContract = true } = {}) => {
 		const call = async (method: string, path: string, body?: unknown) => {
 			const response = await fetch(url + path, {
 				method,
@@ -152,7 +156,9 @@ export async function startHarness(
 				body: body === undefined ? undefined : JSON.stringify(body),
 			});
 			const reply = { status: response.status, body: await response.json() };
-			assertInContract(method, path, reply.status, reply.body);
+			if (checkContract) {
+				assertInContract(method, path, reply.status, reply.body);
+			}
 			return reply;
 		};
 		return {
