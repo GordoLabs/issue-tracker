@@ -1,6 +1,7 @@
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createServer } from "node:net";
 import { createBuiltinAuthenticator } from "@fias/auth";
 import { serve } from "@hono/node-server";
 import pg from "pg";
@@ -63,10 +64,15 @@ export interface Harness {
 	triager: User;
 	productManager: User;
 	assignee: User;
-	/** A client signed in as the user, or as nobody. Every reply is checked against the contract. */
-	as(user: User | null): Client;
+	/**
+	 * A client signed in as the user, or as nobody. Every reply is checked
+	 * against the contract, unless `checkContract` is false: then the caller
+	 * checks the replies itself, as the performance test does once its clock
+	 * has stopped.
+	 */
+	as(user: User | null, options?: { checkContract?: boolean }): Client;
 	/** A client sending this `Cookie` header, whatever it holds. */
-	withCookie(cookie: string): Client;
+	withCookie(cookie: string, options?: { checkContract?: boolean }): Client;
 	/** The `Cookie` header of the user's session, for requests made by hand. */
 	cookieOf(user: User): string;
 	/** Signs in and returns the reply and the `Cookie` header of the new session. */
@@ -99,9 +105,78 @@ const withDatabase = (url: string, database: string, user?: string) => {
 const upSection = (sql: string) =>
 	sql.split("-- migrate:down")[0].replace("-- migrate:up", "");
 
-/** `log` defaults to silence; pass the app's own to test what it emits. */
+/** A port nothing is listening on, for a server that must know its URL first. */
+const freePort = () =>
+	new Promise<number>((resolve, reject) => {
+		const probe = createServer();
+		probe.once("error", reject);
+		probe.listen(0, "127.0.0.1", () => {
+			const { port } = probe.address() as AddressInfo;
+			probe.close(() => resolve(port));
+		});
+	});
+
+/**
+ * Starts the API the way production does, `node src/server.ts` with its
+ * environment, in a process of its own, and resolves once it logs that it is
+ * listening.
+ */
+async function startApiProcess(
+	env: Record<string, string>,
+): Promise<{ stop: () => Promise<void> }> {
+	const child: ChildProcess = spawn(
+		process.execPath,
+		[new URL("../src/server.ts", import.meta.url).pathname],
+		{
+			env: { PATH: process.env.PATH ?? "", PG_POOL_MAX: "20", ...env },
+			stdio: ["ignore", "pipe", "inherit"],
+		},
+	);
+	await new Promise<void>((resolve, reject) => {
+		let buffered = "";
+		const onData = (chunk: Buffer) => {
+			buffered += chunk.toString();
+			for (const line of buffered.split("\n")) {
+				if (!line.startsWith("{")) continue;
+				try {
+					const entry = JSON.parse(line);
+					if (entry.message === "listening") {
+						child.stdout?.off("data", onData);
+						child.stdout?.resume();
+						resolve();
+					}
+				} catch {
+					// A partial line: wait for the rest.
+				}
+			}
+		};
+		child.stdout?.on("data", onData);
+		child.once("exit", (code) =>
+			reject(
+				new Error(`the API process exited with code ${code} before listening`),
+			),
+		);
+	});
+	return {
+		stop: () =>
+			new Promise((done) => {
+				if (child.exitCode !== null) return done();
+				child.once("exit", () => done());
+				child.kill("SIGTERM");
+			}),
+	};
+}
+
+/**
+ * `log` defaults to silence; pass the app's own to test what it emits.
+ *
+ * `api: "process"` runs the API in a process of its own, as in production,
+ * instead of in the test's process. The performance test uses it, so the
+ * load it generates does not compete with the API for one thread. The API
+ * then logs to its own stdout, and `log` does not apply.
+ */
 export async function startHarness(
-	options: { log?: Log } = {},
+	options: { log?: Log; api?: "in-process" | "process" } = {},
 ): Promise<Harness> {
 	const server = new pg.Client({ connectionString: ADMIN_URL });
 	try {
@@ -146,31 +221,39 @@ export async function startHarness(
 		await server.query("SELECT pg_advisory_unlock(20261129)");
 	}
 
-	// Listen first: sign-in is bound to the address the app is reached at.
+	// The URL comes first: sign-in is bound to the address the app is reached
+	// at. In-process, the server listens before the app exists; in its own
+	// process, the API is told the port it will listen on.
 	let closeHttp = async () => {};
 	let app: ReturnType<typeof createApp> | undefined;
-	const address = await new Promise<AddressInfo>((resolve) => {
-		const listening = serve(
-			{
-				fetch: (request) =>
-					app?.fetch(request) ?? new Response(null, { status: 503 }),
-				port: 0,
-				hostname: "127.0.0.1",
-			},
-			resolve,
-		);
-		closeHttp = () => new Promise((done) => listening.close(() => done()));
-	});
-	const url = `http://127.0.0.1:${address.port}`;
+	let url: string;
+	let apiPort = 0;
+	if (options.api === "process") {
+		apiPort = await freePort();
+		url = `http://127.0.0.1:${apiPort}`;
+	} else {
+		const address = await new Promise<AddressInfo>((resolve) => {
+			const listening = serve(
+				{
+					fetch: (request) =>
+						app?.fetch(request) ?? new Response(null, { status: 503 }),
+					port: 0,
+					hostname: "127.0.0.1",
+				},
+				resolve,
+			);
+			closeHttp = () => new Promise((done) => listening.close(() => done()));
+		});
+		url = `http://127.0.0.1:${address.port}`;
+	}
 
-	const pool = new pg.Pool({
-		connectionString: withDatabase(ADMIN_URL, database, TEST_ROLE),
-		max: 20,
-	});
+	const appDatabaseUrl = withDatabase(ADMIN_URL, database, TEST_ROLE);
+	const pool = new pg.Pool({ connectionString: appDatabaseUrl, max: 20 });
 	// Sign-in's own connections act as the role a deployment gives it.
+	const authDatabaseUrl = new URL(withDatabase(ADMIN_URL, database));
+	authDatabaseUrl.searchParams.set("options", "-c role=issue_tracker_auth");
 	const authPool = new pg.Pool({
-		connectionString: withDatabase(ADMIN_URL, database),
-		options: "-c role=issue_tracker_auth",
+		connectionString: authDatabaseUrl.toString(),
 		max: 20,
 	});
 	const auth = createBuiltinAuthenticator({
@@ -179,7 +262,23 @@ export async function startHarness(
 		baseUrl: url,
 	});
 	await seedDevUsers(auth, DEV_PASSWORD);
-	app = createApp({ pool, auth, origin: url, log: options.log ?? (() => {}) });
+	if (options.api === "process") {
+		const api = await startApiProcess({
+			DATABASE_URL: appDatabaseUrl,
+			AUTH_DATABASE_URL: authDatabaseUrl.toString(),
+			AUTH_SECRET,
+			PUBLIC_URL: url,
+			PORT: String(apiPort),
+		});
+		closeHttp = api.stop;
+	} else {
+		app = createApp({
+			pool,
+			auth,
+			origin: url,
+			log: options.log ?? (() => {}),
+		});
+	}
 
 	const authCall = (path: string, cookie: string, body: unknown = {}) =>
 		fetch(`${url}${auth.basePath}${path}`, {
@@ -201,7 +300,10 @@ export async function startHarness(
 		return { status: response.status, cookie };
 	};
 
-	const withCookie = (cookie: string): Client => {
+	const withCookie: Harness["withCookie"] = (
+		cookie,
+		{ checkContract = true } = {},
+	) => {
 		const call = async (method: string, path: string, body?: unknown) => {
 			const response = await fetch(url + path, {
 				method,
@@ -212,7 +314,9 @@ export async function startHarness(
 				body: body === undefined ? undefined : JSON.stringify(body),
 			});
 			const reply = { status: response.status, body: await response.json() };
-			assertInContract(method, path, reply.status, reply.body);
+			if (checkContract) {
+				assertInContract(method, path, reply.status, reply.body);
+			}
 			return reply;
 		};
 		return {
@@ -237,7 +341,8 @@ export async function startHarness(
 		return { id: row.id, name: row.name };
 	};
 	const cookieOf = (user: User) => cookies.get(user.id) ?? "";
-	const as = (user: User | null) => withCookie(user ? cookieOf(user) : "");
+	const as: Harness["as"] = (user, clientOptions) =>
+		withCookie(user ? cookieOf(user) : "", clientOptions);
 
 	return {
 		url,

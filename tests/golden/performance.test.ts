@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { afterAll, beforeAll, test } from "vitest";
-import { type Harness, startHarness } from "../helpers.ts";
+import { assertInContract } from "../contract.ts";
+import { type Harness, type Reply, startHarness } from "../helpers.ts";
 
 const REQUIREMENT = "ISSUES-R019";
 /** Issues already in the backlog when the load starts. */
@@ -22,7 +24,9 @@ function budget(): { p95Ms: number; concurrentUsers: number } {
 
 let h: Harness;
 beforeAll(async () => {
-	h = await startHarness();
+	// The API runs in its own process, as in production: in the test's
+	// process it would share one thread with the load generator.
+	h = await startHarness({ api: "process" });
 	await h.admin.query("SELECT set_config('app.current_user_id', $1, false)", [
 		h.reporter.id,
 	]);
@@ -47,28 +51,42 @@ test(`[${REQUIREMENT}] the API answers within its budget under concurrent load`,
 	const people = [h.reporter, h.triager, h.productManager, h.assignee];
 	const priorities = ["urgent", "high", "medium", "low"];
 
+	/**
+	 * Every reply, checked against the contract after the clock stops: the
+	 * check is the test's own work, and timing it would measure the test
+	 * instead of the API.
+	 */
+	const replies: { method: string; path: string; reply: Reply }[] = [];
+
 	/** One request from the mix a working team produces: mostly reading lists. */
 	async function request(user: number, step: number): Promise<number> {
-		const client = h.as(people[user % people.length]);
+		const client = h.as(people[user % people.length], {
+			checkContract: false,
+		});
 		const pick = (user * 7 + step) % 10;
-		const started = performance.now();
-		const reply =
+		const [method, path, body] =
 			pick < 6
-				? await client.get("/api/issues/backlog")
+				? ["GET", "/api/issues/backlog"]
 				: pick < 7
-					? await client.get("/api/issues/assigned-to-me")
+					? ["GET", "/api/issues/assigned-to-me"]
 					: pick < 8
-						? await client.get("/api/issues/reported-by-me")
+						? ["GET", "/api/issues/reported-by-me"]
 						: pick < 9
-							? await client.post("/api/issues", {
-									title: `Load ${user}-${step}`,
-								})
-							: await client.put(
+							? ["POST", "/api/issues", { title: `Load ${user}-${step}` }]
+							: [
+									"PUT",
 									`/api/issues/${1 + ((user * 31 + step) % BACKLOG_SIZE)}/priority`,
 									{ priority: priorities[step % priorities.length] },
-								);
+								];
+		const started = performance.now();
+		const reply =
+			method === "GET"
+				? await client.get(path)
+				: method === "POST"
+					? await client.post(path, body)
+					: await client.put(path, body);
 		const elapsed = performance.now() - started;
-		assert.ok(reply.status < 300, `status ${reply.status}`);
+		replies.push({ method, path, reply });
 		return elapsed;
 	}
 
@@ -92,7 +110,11 @@ test(`[${REQUIREMENT}] the API answers within its budget under concurrent load`,
 	const p95 = timings[Math.ceil(timings.length * 0.95) - 1];
 	const median = timings[Math.floor(timings.length / 2)];
 	console.log(
-		`${timings.length} requests from ${concurrentUsers} concurrent users: p50 ${median.toFixed(0)} ms, p95 ${p95.toFixed(0)} ms (budget ${p95Ms} ms)`,
+		`${timings.length} requests from ${concurrentUsers} concurrent users: p50 ${median.toFixed(0)} ms, p95 ${p95.toFixed(0)} ms (budget ${p95Ms} ms) on ${availableParallelism()} cores`,
 	);
+	for (const { method, path, reply } of replies) {
+		assert.ok(reply.status < 300, `${method} ${path}: status ${reply.status}`);
+		assertInContract(method, path, reply.status, reply.body);
+	}
 	assert.ok(p95 < p95Ms, `p95 was ${p95.toFixed(0)} ms, budget is ${p95Ms} ms`);
 });

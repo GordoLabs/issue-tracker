@@ -17,7 +17,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
-      # The tests create a throwaway database per test file.
+      # The tests create a throwaway database per test file. Its data is on a
+      # RAM disk, as in deploy/compose.test.yaml: nothing in it is worth an
+      # fsync, and the performance budget is measured against it.
       postgres:
         image: postgres:17-alpine
         env:
@@ -29,6 +31,7 @@ jobs:
           --health-interval 2s
           --health-timeout 3s
           --health-retries 30
+          --tmpfs /var/lib/postgresql/data
     steps:
       - uses: actions/checkout@v5
         with:
