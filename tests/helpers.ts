@@ -1,3 +1,4 @@
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -55,8 +56,12 @@ export interface Harness {
 	triager: User;
 	productManager: User;
 	assignee: User;
-	/** A client acting as the user, or as nobody. Every reply is checked against the contract. */
-	as(user: User | null): Client;
+	/**
+	 * A client acting as the user, or as nobody. Every reply is checked against
+	 * the contract, unless `checkContract` is false: then the caller checks the
+	 * replies itself, as the performance test does once its clock has stopped.
+	 */
+	as(user: User | null, options?: { checkContract?: boolean }): Client;
 	/** Runs SQL as the API's database role: no ownership, row-level security applies. */
 	asAppRole<T>(work: (client: pg.PoolClient) => Promise<T>): Promise<T>;
 	/** Runs SQL as the superuser, to arrange data a test needs in bulk. */
@@ -80,9 +85,72 @@ const withDatabase = (url: string, database: string, user?: string) => {
 const upSection = (sql: string) =>
 	sql.split("-- migrate:down")[0].replace("-- migrate:up", "");
 
-/** `log` defaults to silence; pass the app's own to test what it emits. */
+/**
+ * Starts the API the way production does, `node src/server.ts`, in a process
+ * of its own, and resolves with its URL once it logs that it is listening.
+ */
+async function startApiProcess(
+	databaseUrl: string,
+): Promise<{ url: string; stop: () => Promise<void> }> {
+	const child: ChildProcess = spawn(
+		process.execPath,
+		[new URL("../src/server.ts", import.meta.url).pathname],
+		{
+			env: {
+				PATH: process.env.PATH,
+				DATABASE_URL: databaseUrl,
+				PORT: "0",
+				PG_POOL_MAX: "20",
+			},
+			stdio: ["ignore", "pipe", "inherit"],
+		},
+	);
+	const port = await new Promise<number>((resolve, reject) => {
+		let buffered = "";
+		const onData = (chunk: Buffer) => {
+			buffered += chunk.toString();
+			for (const line of buffered.split("\n")) {
+				if (!line.startsWith("{")) continue;
+				try {
+					const entry = JSON.parse(line);
+					if (entry.message === "listening") {
+						child.stdout?.off("data", onData);
+						child.stdout?.resume();
+						resolve(entry.port);
+					}
+				} catch {
+					// A partial line: wait for the rest.
+				}
+			}
+		};
+		child.stdout?.on("data", onData);
+		child.once("exit", (code) =>
+			reject(
+				new Error(`the API process exited with code ${code} before listening`),
+			),
+		);
+	});
+	return {
+		url: `http://127.0.0.1:${port}`,
+		stop: () =>
+			new Promise((done) => {
+				if (child.exitCode !== null) return done();
+				child.once("exit", () => done());
+				child.kill("SIGTERM");
+			}),
+	};
+}
+
+/**
+ * `log` defaults to silence; pass the app's own to test what it emits.
+ *
+ * `api: "process"` runs the API in a process of its own, as in production,
+ * instead of in the test's process. The performance test uses it, so the
+ * load it generates does not compete with the API for one thread. The API
+ * then logs to its own stdout, and `log` does not apply.
+ */
 export async function startHarness(
-	options: { log?: Log } = {},
+	options: { log?: Log; api?: "in-process" | "process" } = {},
 ): Promise<Harness> {
 	const server = new pg.Client({ connectionString: ADMIN_URL });
 	try {
@@ -131,17 +199,26 @@ export async function startHarness(
 		connectionString: withDatabase(ADMIN_URL, database, TEST_ROLE),
 		max: 20,
 	});
-	const app = createApp({ pool, log: options.log ?? (() => {}) });
-	const address = await new Promise<AddressInfo>((resolve) => {
-		const listening = serve(
-			{ fetch: app.fetch, port: 0, hostname: "127.0.0.1" },
-			resolve,
+	let url: string;
+	if (options.api === "process") {
+		const api = await startApiProcess(
+			withDatabase(ADMIN_URL, database, TEST_ROLE),
 		);
-		closeHttp = () => new Promise((done) => listening.close(() => done()));
-	});
-	const url = `http://127.0.0.1:${address.port}`;
+		url = api.url;
+		closeHttp = api.stop;
+	} else {
+		const app = createApp({ pool, log: options.log ?? (() => {}) });
+		const address = await new Promise<AddressInfo>((resolve) => {
+			const listening = serve(
+				{ fetch: app.fetch, port: 0, hostname: "127.0.0.1" },
+				resolve,
+			);
+			closeHttp = () => new Promise((done) => listening.close(() => done()));
+		});
+		url = `http://127.0.0.1:${address.port}`;
+	}
 
-	const as = (user: User | null): Client => {
+	const as: Harness["as"] = (user, { checkContract = true } = {}) => {
 		const call = async (method: string, path: string, body?: unknown) => {
 			const response = await fetch(url + path, {
 				method,
@@ -152,7 +229,9 @@ export async function startHarness(
 				body: body === undefined ? undefined : JSON.stringify(body),
 			});
 			const reply = { status: response.status, body: await response.json() };
-			assertInContract(method, path, reply.status, reply.body);
+			if (checkContract) {
+				assertInContract(method, path, reply.status, reply.body);
+			}
 			return reply;
 		};
 		return {
