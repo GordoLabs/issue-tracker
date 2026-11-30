@@ -1,4 +1,5 @@
-// The Drizzle view of the tables in ../../migrations/*_issue_tracker_schema.sql.
+// The Drizzle view of the tables in ../../migrations/, and of auth.users,
+// which core/auth owns.
 // The SQL migrations are the source of truth and dbmate applies them; this
 // file only describes them to the query builder, so change both together.
 import { integer, pgSchema, text, timestamp, uuid } from "drizzle-orm/pg-core";
@@ -29,7 +30,8 @@ const effort = schema.enum(
 	effortValues as Values<(typeof effortValues)[number]>,
 );
 
-export const users = schema.table("users", {
+/** The columns of core/auth's users that the API's role may read. */
+export const users = pgSchema("auth").table("users", {
 	id: uuid("id").primaryKey(),
 	name: text("name").notNull(),
 });

@@ -3,6 +3,9 @@ node_modules
 .git
 .reports
 .claude
-.platform
+# From the platform checkout, only the Core kits the API runs.
+.platform/*
+!.platform/core
+.platform/core/*/tests
 checks
 skills

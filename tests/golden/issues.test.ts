@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { afterAll, beforeAll, beforeEach, test } from "vitest";
+import { DEV_USERS } from "../../deploy/dev-seed/users.ts";
 import {
+	DEV_PASSWORD,
 	type Harness,
 	type Issue,
 	numbers,
@@ -416,20 +418,31 @@ test("[ISSUES-R018] an unknown issue number is reported as not found", async () 
 	assert.equal(issue.assignee, null);
 });
 
-test("[ISSUES-R020] without a known user, nothing is visible and nothing changes", async () => {
+test("[ISSUES-R020] without a signed-in user, nothing is visible and nothing changes", async () => {
 	await create("Private to known users");
-	const stranger = {
-		id: "00000000-0000-4000-8000-00000000ffff",
-		name: "Nobody",
-	};
+	const stranger = { id: "00000000-0000-4000-8000-00000000ffff" };
+
+	// A session someone signed out of, and one whose signature is made up.
+	const left = await h.signIn(DEV_USERS[0].email, DEV_PASSWORD);
+	assert.equal(left.status, 200);
+	assert.equal((await h.withCookie(left.cookie).get("/api/users")).status, 200);
+	await h.signOut(left.cookie);
+	const forged = h.cookieOf(h.reporter).replace(/\.[^.;]+$/, ".Zm9yZ2Vk");
+	assert.notEqual(forged, h.cookieOf(h.reporter));
+	assert.equal(
+		(await h.signIn(DEV_USERS[0].email, "not the password")).status,
+		401,
+	);
 
 	for (const client of [
 		h.as(null),
-		h.as(stranger),
-		h.as({ ...stranger, id: "x" }),
+		h.withCookie(left.cookie),
+		h.withCookie(forged),
+		h.withCookie(`x-user-id=${h.reporter.id}`),
 	]) {
 		for (const reply of [
 			await client.get("/api/issues/backlog"),
+			await client.get("/api/users"),
 			await client.post("/api/issues", { title: "Sneaked in" }),
 			await client.put("/api/issues/1/status", { status: "done" }),
 		]) {

@@ -4,7 +4,7 @@ import type {
 	SchemaIssue,
 	SchemaIssueList,
 } from "../../contracts/openapi.gen.ts";
-import type { Database, Db, User } from "./db.ts";
+import type { Db, User } from "./db.ts";
 import { ApiError, invalid, notFound } from "./errors.ts";
 import { issues, newIssues, users } from "./schema.ts";
 import { isUuid, type NewIssue } from "./validation.ts";
@@ -56,8 +56,8 @@ function pgError(error: unknown): { code?: string; constraint?: string } {
 	return typeof cause === "object" && cause !== null ? cause : {};
 }
 
-export function listUsers(database: Database): Promise<User[]> {
-	return database
+export function listUsers(db: Db): Promise<User[]> {
+	return db
 		.select({ id: users.id, name: users.name })
 		.from(users)
 		.orderBy(asc(users.name), asc(users.id));

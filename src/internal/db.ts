@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import type { SchemaUser } from "../../contracts/openapi.gen.ts";
-import { ApiError, noUser } from "./errors.ts";
+import { noUser } from "./errors.ts";
 import { inSpan } from "./telemetry.ts";
 import { isUuid } from "./validation.ts";
 
@@ -28,14 +28,10 @@ export async function asUser<T>(
 		database.transaction(async (db) => {
 			const { rows } = await db.execute<{ name: string | null }>(sql`
 				SELECT set_config('app.current_user_id', ${userId}, true),
-					(SELECT name FROM issue_tracker.users WHERE id = ${userId}::uuid) AS name`);
+					(SELECT name FROM auth.users WHERE id = ${userId}::uuid) AS name`);
 			const name = rows[0]?.name;
 			if (typeof name !== "string") {
-				throw new ApiError(
-					401,
-					"unauthenticated",
-					"X-User-Id does not name a user",
-				);
+				throw noUser();
 			}
 			return work(db, { id: userId, name });
 		}),

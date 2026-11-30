@@ -8,12 +8,13 @@ import {
 	SpanStatusCode,
 	trace,
 } from "@opentelemetry/api";
+import type { Authenticator } from "@vias/auth";
 import { type Context, Hono } from "hono";
 import { routePath } from "hono/route";
 import type { Pool } from "pg";
 import type { SchemaHealth, SchemaUserList } from "../contracts/openapi.gen.ts";
 import { asUser, connect, type Db, type User } from "./internal/db.ts";
-import { ApiError, noUser } from "./internal/errors.ts";
+import { ApiError, crossSite, noUser } from "./internal/errors.ts";
 import {
 	assignedTo,
 	backlog,
@@ -33,7 +34,6 @@ import {
 	asObject,
 	type Body,
 	EFFORTS,
-	isUuid,
 	newIssue,
 	oneOf,
 	PRIORITIES,
@@ -47,6 +47,10 @@ type Env = { Variables: { errorCode?: string } };
 
 export interface AppOptions {
 	pool: Pool;
+	/** Says who is making a request, and serves sign-in (core/auth). */
+	auth: Authenticator;
+	/** The origin the screen is served from, such as `https://issues.example.com`. */
+	origin: string;
 	log?: Log;
 }
 
@@ -64,16 +68,19 @@ async function readJson(c: Context): Promise<Body> {
 }
 
 /** The Hono app: the API under `/api`, the built screen everywhere else. */
-export function createApp({ pool, log = jsonLog }: AppOptions) {
+export function createApp({ pool, auth, origin, log = jsonLog }: AppOptions) {
 	const database = connect(pool);
 	const duration = requestDuration();
 	const created = issuesCreated();
 	const app = new Hono<Env>();
 
+	const authRoutes = `${auth.basePath}/*`;
+
 	/** `/api/issues/:number/status` as the contract writes it, or a fixed label. */
 	const routeOf = (c: Context) => {
 		const path = routePath(c);
 		if (path === "/*") return c.res.status === 404 ? "unmatched" : "static";
+		if (path === authRoutes) return path;
 		return path.endsWith("*") ? "unmatched" : path.replace(/:(\w+)/g, "{$1}");
 	};
 
@@ -145,30 +152,48 @@ export function createApp({ pool, log = jsonLog }: AppOptions) {
 		return c.json({ status: "ok" } satisfies SchemaHealth);
 	});
 
+	// Sign-in, sign-out and the session are core/auth's routes, not ours.
+	app.on(["GET", "POST"], authRoutes, (c) => auth.handler(c.req.raw));
+
 	const api = new Hono<Env>();
 	api.use(async (c, next) => {
 		await next();
 		c.header("cache-control", "no-store");
 	});
-
-	api.get("/users", async (c) =>
-		c.json({ users: await listUsers(database) } satisfies SchemaUserList),
-	);
+	// The session is a cookie, which a browser sends with requests other
+	// sites start. The cookie is SameSite=Lax; this refuses what that misses.
+	// A browser names the starting site in Origin on every request that is
+	// not a plain read; a client that is not a browser sends none.
+	const ownOrigin = new URL(origin).origin;
+	api.use(async (c, next) => {
+		const from = c.req.header("origin");
+		const reads = c.req.method === "GET" || c.req.method === "HEAD";
+		if (!reads && from !== undefined && from !== ownOrigin) throw crossSite();
+		await next();
+	});
 
 	/**
-	 * Runs `work` as the current user. It rejects a caller with no plausible
-	 * identity, then reads the whole body, and only then takes a connection: a
-	 * slow or absent body must never hold a transaction open.
+	 * Runs `work` as the signed-in user. It rejects a caller with no session,
+	 * then reads the whole body, and only then takes a connection: a slow or
+	 * absent body must never hold a transaction open.
 	 */
 	async function withUser<T>(
 		c: Context,
 		work: (db: Db, user: User, body: Body) => Promise<T>,
 	): Promise<T> {
-		const userId = c.req.header("x-user-id");
-		if (!isUuid(userId)) throw noUser();
+		const identity = await auth.authenticate(c.req.raw);
+		if (!identity) throw noUser();
 		const body = c.req.method === "GET" ? {} : await readJson(c);
-		return asUser(database, userId, (db, user) => work(db, user, body));
+		return asUser(database, identity.userId, (db, user) =>
+			work(db, user, body),
+		);
 	}
+
+	api.get("/users", async (c) =>
+		c.json({
+			users: await withUser(c, (db) => listUsers(db)),
+		} satisfies SchemaUserList),
+	);
 
 	api.post("/issues", async (c) => {
 		const issue = await withUser(c, (db, user, body) =>

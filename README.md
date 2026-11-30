@@ -3,8 +3,8 @@
 The issue tracker: the first app built on the [vias](https://github.com/GordoLabs/vias) platform. Start with [AGENTS.md](AGENTS.md).
 
 ```bash
+pnpm platform   # the pinned platform (checks, skills, Core kits) into .platform/
 pnpm install
-pnpm platform   # the pinned platform (checks, skills) into .platform/
 pnpm db:up      # Postgres for the tests; needs Docker
 pnpm test
 pnpm check

@@ -28,7 +28,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The users a client can act as or assign to */
+        /** The users an issue can be assigned to */
         get: operations["listUsers"];
         put?: never;
         post?: never;
@@ -229,7 +229,7 @@ export interface components {
         Error: {
             error: {
                 /** @enum {string} */
-                code: "bad_request" | "unauthenticated" | "not_found" | "invalid" | "unassigned" | "unavailable" | "internal";
+                code: "bad_request" | "unauthenticated" | "forbidden" | "not_found" | "invalid" | "unassigned" | "unavailable" | "internal";
                 /** @description The request field at fault, when there is one. */
                 field?: string;
                 message: string;
@@ -264,8 +264,17 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description X-User-Id is missing or does not name a user. */
+        /** @description Nobody is signed in. */
         Unauthenticated: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request was started by another site. Nothing was changed. */
+        Forbidden: {
             headers: {
                 [name: string]: unknown;
             };
@@ -314,6 +323,7 @@ export type ResponseIssue = components['responses']['Issue'];
 export type ResponseIssueList = components['responses']['IssueList'];
 export type ResponseBadRequest = components['responses']['BadRequest'];
 export type ResponseUnauthenticated = components['responses']['Unauthenticated'];
+export type ResponseForbidden = components['responses']['Forbidden'];
 export type ResponseNotFound = components['responses']['NotFound'];
 export type ResponseInvalid = components['responses']['Invalid'];
 export type ParameterIssueNumber = components['parameters']['IssueNumber'];
@@ -366,6 +376,7 @@ export interface operations {
                     "application/json": components["schemas"]["UserList"];
                 };
             };
+            401: components["responses"]["Unauthenticated"];
         };
     };
     createIssue: {
@@ -392,6 +403,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["Invalid"];
         };
     };
@@ -454,6 +466,7 @@ export interface operations {
             200: components["responses"]["Issue"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Invalid"];
         };
@@ -478,6 +491,7 @@ export interface operations {
             200: components["responses"]["Issue"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Invalid"];
         };
@@ -506,6 +520,7 @@ export interface operations {
             200: components["responses"]["Issue"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Invalid"];
         };
@@ -530,6 +545,7 @@ export interface operations {
             200: components["responses"]["Issue"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description The issue is unassigned, so it cannot be in progress. */
             409: {
@@ -557,4 +573,4 @@ export const priorityValues: ReadonlyArray<FlattenedDeepRequired<components>["sc
 export const impactValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Impact"]> = ["high", "medium", "low"];
 export const effortValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Effort"]> = ["small", "medium", "large"];
 export const healthStatusValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Health"]["status"]> = ["ok"];
-export const errorErrorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Error"]["error"]["code"]> = ["bad_request", "unauthenticated", "not_found", "invalid", "unassigned", "unavailable", "internal"];
+export const errorErrorCodeValues: ReadonlyArray<FlattenedDeepRequired<components>["schemas"]["Error"]["error"]["code"]> = ["bad_request", "unauthenticated", "forbidden", "not_found", "invalid", "unassigned", "unavailable", "internal"];
