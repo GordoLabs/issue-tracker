@@ -2,8 +2,8 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
-import { createBuiltinAuthenticator } from "@fias/auth";
 import { serve } from "@hono/node-server";
+import { createBuiltinAuthenticator } from "@vias/auth";
 import pg from "pg";
 import { DEV_USERS, seedDevUsers } from "../deploy/dev-seed/users.ts";
 import { createApp } from "../src/app.ts";
@@ -256,10 +256,12 @@ export async function startHarness(
 		connectionString: authDatabaseUrl.toString(),
 		max: 20,
 	});
+	// With the session cache on, as src/server.ts runs it.
 	const auth = createBuiltinAuthenticator({
 		pool: authPool,
 		secret: AUTH_SECRET,
 		baseUrl: url,
+		sessionCacheSeconds: 60,
 	});
 	await seedDevUsers(auth, DEV_PASSWORD);
 	if (options.api === "process") {

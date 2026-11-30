@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { Authenticator } from "@fias/auth";
 import { serveStatic } from "@hono/node-server/serve-static";
 import {
 	context,
@@ -9,6 +8,7 @@ import {
 	SpanStatusCode,
 	trace,
 } from "@opentelemetry/api";
+import type { Authenticator } from "@vias/auth";
 import { type Context, Hono } from "hono";
 import { routePath } from "hono/route";
 import type { Pool } from "pg";

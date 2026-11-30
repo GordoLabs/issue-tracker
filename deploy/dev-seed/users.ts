@@ -8,7 +8,7 @@ import {
 	AuthError,
 	type BuiltinAuthenticator,
 	createBuiltinAuthenticator,
-} from "@fias/auth";
+} from "@vias/auth";
 import pg from "pg";
 
 export const DEV_USERS = [

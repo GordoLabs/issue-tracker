@@ -1,5 +1,5 @@
-import { createBuiltinAuthenticator } from "@fias/auth";
 import { serve } from "@hono/node-server";
+import { createBuiltinAuthenticator } from "@vias/auth";
 import pg from "pg";
 import { createApp } from "./app.ts";
 import { jsonLog, startTelemetryFromEnv } from "./internal/telemetry.ts";
@@ -34,6 +34,10 @@ const auth = createBuiltinAuthenticator({
 	pool: authPool,
 	secret: authSecret,
 	baseUrl: publicUrl,
+	// Remembers a checked session for this long, so most requests skip the
+	// two queries a session check costs. A session ended outside sign-out,
+	// or on another instance, stays good until then (platform ADR-0006).
+	sessionCacheSeconds: Number(process.env.AUTH_SESSION_CACHE_SECONDS ?? 60),
 });
 const app = createApp({ pool, auth, origin: publicUrl });
 const server = serve(
