@@ -24,7 +24,9 @@ function budget(): { p95Ms: number; concurrentUsers: number } {
 
 let h: Harness;
 beforeAll(async () => {
-	h = await startHarness();
+	// The API runs in its own process, as in production: in the test's
+	// process it would share one thread with the load generator.
+	h = await startHarness({ api: "process" });
 	await h.admin.query("SELECT set_config('app.current_user_id', $1, false)", [
 		h.reporter.id,
 	]);
