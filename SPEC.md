@@ -276,7 +276,7 @@ A person may do their work from their own AI assistant (Claude, ChatGPT, Codex, 
 **Outcome:** A person working in an AI assistant can do everything the tracker lets them do without opening the screen.
 **Kind:** behavior
 **Status:** active
-**Why:** ADR-0004
+**Why:** ADR-0009
 
 Every operation in the HTTP contract, except one the contract marks `x-agent: false`, is offered as one MCP tool and as one `issues` command, each named after the operation. A tool and a command take the operation's arguments and return what the API returns.
 
@@ -286,7 +286,7 @@ Every operation in the HTTP contract, except one the contract marks `x-agent: fa
 **Outcome:** Every change an assistant makes carries the name of the person it worked for, and an assistant cannot do what that person cannot.
 **Kind:** behavior
 **Status:** active
-**Why:** ADR-0004
+**Why:** ADR-0009
 
 A tool or a command runs with the session of the user who signed in with `issues login`, so an issue it creates has that user as reporter. With no session, or with one that has been signed out of, every tool and every command is refused as unauthenticated, says how to sign in, and changes nothing.
 

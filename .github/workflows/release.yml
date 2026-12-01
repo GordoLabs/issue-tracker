@@ -1,0 +1,21 @@
+# A tag releases the `issues` CLI: the platform's reusable workflow builds it
+# for Linux, macOS and Windows and attaches the archives and SHA256SUMS to the
+# tag's GitHub release (platform ADR-0010). Its ref must match platform.json.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    uses: GordoLabs/vias/.github/workflows/agent-release.yml@v0.5.0
+    permissions:
+      contents: write
+    with:
+      manifest-path: cli/Cargo.toml
+      binary: issues
+      setup: sh scripts/sync-platform.sh
