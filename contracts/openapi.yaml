@@ -15,6 +15,10 @@ paths:
     get:
       operationId: health
       summary: Liveness and database reachability
+      description: >-
+        Says whether the service is up and can reach its database. For
+        monitoring, not for people or their agents.
+      x-agent: false
       security: []
       responses:
         "200":
@@ -33,6 +37,10 @@ paths:
     get:
       operationId: listUsers
       summary: The users an issue can be assigned to
+      description: >-
+        Lists every user with their id and name. Use it to find the id of the
+        person an issue should be assigned to before calling assignIssue; never
+        guess an id.
       responses:
         "200":
           description: Every user, by name.
@@ -46,6 +54,12 @@ paths:
     post:
       operationId: createIssue
       summary: Create an issue (ISSUES-R001, R002, R003)
+      description: >-
+        Records a new issue, reported by the signed-in user, and returns it with
+        its number, which the reporter quotes back to the customer. Give a short
+        title that names the problem. State impact (how badly customers are hurt)
+        only when the person said it or it is plain from what they said. A new
+        issue has status open and no assignee, priority or effort.
       requestBody:
         required: true
         content:
@@ -71,6 +85,12 @@ paths:
     get:
       operationId: listBacklog
       summary: Every unfinished issue, undecided first (ISSUES-R015, R016, R017)
+      description: >-
+        Returns every issue that is not done, whoever reported it or owns it:
+        issues with no priority first, oldest first, then the rest in priority
+        order. Use it to triage, to prioritize, or to find an issue number from
+        its title. Finished issues are not in it. A null priority, impact, effort
+        or assignee means it has not been set.
       responses:
         "200":
           $ref: "#/components/responses/IssueList"
@@ -80,6 +100,10 @@ paths:
     get:
       operationId: listAssignedToMe
       summary: My unfinished issues in priority order (ISSUES-R012, R013, R017)
+      description: >-
+        Returns the unfinished issues assigned to the signed-in user, in priority
+        order, so the first one is what to work on next. Issues with no priority
+        come last.
       responses:
         "200":
           $ref: "#/components/responses/IssueList"
@@ -89,6 +113,9 @@ paths:
     get:
       operationId: listReportedByMe
       summary: Issues I reported, newest first (ISSUES-R014, R017)
+      description: >-
+        Returns every issue the signed-in user reported, newest first, including
+        finished ones. Use it to tell a customer where their problem stands.
       responses:
         "200":
           $ref: "#/components/responses/IssueList"
@@ -98,6 +125,10 @@ paths:
     put:
       operationId: setEffort
       summary: Estimate effort (ISSUES-R004)
+      description: >-
+        Records how much work an issue is: small, medium or large. Setting it
+        again replaces it. It changes nothing else, and it never changes the
+        priority.
       parameters:
         - $ref: "#/components/parameters/IssueNumber"
       requestBody:
@@ -127,6 +158,12 @@ paths:
     put:
       operationId: setPriority
       summary: Set priority (ISSUES-R005)
+      description: >-
+        Sets the order the team works in: urgent, high, medium or low. A priority
+        is a decision a person makes, usually the product manager. Call this only
+        with a priority the person stated or approved; you may recommend one from
+        the impact and effort, and must not choose one for them. Setting it again
+        replaces it.
       parameters:
         - $ref: "#/components/parameters/IssueNumber"
       requestBody:
@@ -156,6 +193,9 @@ paths:
     put:
       operationId: assignIssue
       summary: Assign to a user (ISSUES-R008, R009)
+      description: >-
+        Gives an issue one owner, replacing any current one. The assignee is a
+        user id from listUsers. An issue cannot be unassigned.
       parameters:
         - $ref: "#/components/parameters/IssueNumber"
       requestBody:
@@ -187,6 +227,10 @@ paths:
     put:
       operationId: setStatus
       summary: Change status (ISSUES-R010, R011)
+      description: >-
+        Moves an issue to open, in_progress or done, from any status to any
+        other. An issue with no assignee cannot move to in_progress: assign it
+        first. A done issue leaves the backlog and its assignee's list.
       parameters:
         - $ref: "#/components/parameters/IssueNumber"
       requestBody:
@@ -234,6 +278,7 @@ components:
       name: number
       in: path
       required: true
+      description: The issue's number, as in "#12", without the "#".
       schema:
         type: integer
         minimum: 1
@@ -320,9 +365,11 @@ components:
           type: string
           description: 1 to 200 characters after trimming whitespace.
         description:
+          description: Optional detail in plain text, up to 10,000 characters.
           type: [string, "null"]
           maxLength: 10000
         impact:
+          description: How badly customers are hurt. Can only be set now.
           oneOf:
             - $ref: "#/components/schemas/Impact"
             - type: "null"
