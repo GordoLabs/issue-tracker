@@ -52,6 +52,14 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The agent tests run the `issues` binary, built from cli/ on the
+      # platform's core/agent.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: cli
+      - name: The CLI builds
+        run: pnpm build:cli
       - name: Format and lint
         run: pnpm lint
       - name: Types

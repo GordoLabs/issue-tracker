@@ -14,7 +14,7 @@ Requires Node 24.2 or later, pnpm 10 and read access to the platform repository.
 
 ## From an assistant or a terminal
 
-Everything the screen does is also an MCP tool and an `issues` command, so a person can work from Claude, Codex, Gemini or any assistant that starts a local MCP server. Sign in once with `pnpm issues login`, then register `node src/agent/cli.ts mcp` with the assistant. [AGENTS.md](AGENTS.md) has the settings entry, and [user-skills/](user-skills/README.md) has a skill for each kind of user.
+Everything the screen does is also an MCP tool and an `issues` command, so a person can work from Claude, Codex, Gemini or any assistant that starts a local MCP server. Install the `issues` binary from a release (or build it with `pnpm build:cli`), sign in once with `issues login`, then register `issues mcp` with the assistant. [AGENTS.md](AGENTS.md) has the settings entry, and [user-skills/](user-skills/README.md) has a skill for each kind of user.
 
 ## License
 

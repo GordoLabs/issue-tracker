@@ -1,0 +1,21 @@
+# The `issues` CLI and local MCP server, generated from the contract by the
+# platform's core/agent (ADR-0009, ADR-0010). It depends on the kit by path,
+# in the platform checkout, so platform.json pins it.
+[package]
+name = "issues"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+license-file = "../LICENSE.md"
+publish = false
+
+[dependencies]
+vias-agent = { path = "../.platform/core/agent" }
+
+[build-dependencies]
+vias-agent = { path = "../.platform/core/agent", features = ["build"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

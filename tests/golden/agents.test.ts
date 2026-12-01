@@ -1,8 +1,10 @@
-// The agent surfaces: the MCP server, the `issues` CLI and the skills for a
-// person's own assistant. The CLI is run as a program, and the MCP server is
-// reached the way an assistant reaches it, over stdio and in memory.
+// The agent surfaces: the `issues` CLI and its MCP server, built from the
+// contract by the platform's core/agent (ADR-0009, ADR-0010), and the skills
+// for a person's own assistant. The tests build the binary in `cli/` and run
+// it as a program; an assistant reaches its MCP server over stdio, the way a
+// desktop app does.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdtempSync,
@@ -15,31 +17,42 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, beforeEach, test } from "vitest";
 import { parse } from "yaml";
 import { DEV_USERS } from "../../deploy/dev-seed/users.ts";
-import { createMcpServer } from "../../src/agent/mcp.ts";
-import {
-	commandName,
-	OPERATIONS,
-	toolName,
-} from "../../src/agent/operations.ts";
-import { call, type Session } from "../../src/agent/session.ts";
 import { assertInContract } from "../contract.ts";
 import {
 	DEV_PASSWORD,
 	type Harness,
 	type Issue,
 	numbers,
+	type Reply,
 	startHarness,
 	type User,
 } from "../helpers.ts";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-const CLI = here("../../src/agent/cli.ts");
+const CRATE = here("../../cli/Cargo.toml");
+const CLI = here(
+	`../../cli/target/debug/issues${process.platform === "win32" ? ".exe" : ""}`,
+);
 const SKILLS = here("../../user-skills");
 const scratch = () => mkdtempSync(join(tmpdir(), "issues-agent-"));
+
+/** What the CLI and the MCP server were built with, as the CLI lists them. */
+interface Command {
+	command: string;
+	tool: string;
+	usage: string;
+	arguments: { properties: Record<string, unknown> };
+}
+
+/** The session file `issues login` writes. */
+interface Session {
+	url: string;
+	cookie: string;
+	user: User;
+}
 
 interface Ran {
 	code: number;
@@ -66,8 +79,8 @@ function issues(
 ): Promise<Ran> {
 	return new Promise((resolve) => {
 		execFile(
-			process.execPath,
-			[CLI, ...args],
+			CLI,
+			args,
 			{
 				env: {
 					PATH: process.env.PATH ?? "",
@@ -97,46 +110,42 @@ interface Tools {
 	close(): Promise<void>;
 }
 
-const toolsOf = (client: Client): Tools => ({
-	names: async () => (await client.listTools()).tools.map((tool) => tool.name),
-	call: async (name, args = {}) => {
-		const result = await client.callTool({ name, arguments: args });
-		return { failed: result.isError === true, data: result.structuredContent };
-	},
-	close: () => client.close(),
-});
-
-/** An assistant connected to the MCP server, acting with this session. */
-async function assistant(session: Session | null): Promise<Tools> {
-	const [near, far] = InMemoryTransport.createLinkedPair();
-	const server = createMcpServer((operation, args) =>
-		call(session, operation, args),
-	);
-	await server.connect(far);
-	const client = new Client({ name: "test-assistant", version: "0" });
-	await client.connect(near);
-	return toolsOf(client);
-}
-
-/** An assistant that started `issues mcp` itself, as a desktop app does. */
-async function assistantOverStdio(sessionFile: string): Promise<Tools> {
+/** An assistant that started `issues mcp` itself, acting with this session file. */
+async function assistant(sessionFile: string): Promise<Tools> {
 	const client = new Client({ name: "test-assistant", version: "0" });
 	await client.connect(
 		new StdioClientTransport({
-			command: process.execPath,
-			args: [CLI, "mcp"],
+			command: CLI,
+			args: ["mcp"],
 			env: { PATH: process.env.PATH ?? "", ISSUES_SESSION_FILE: sessionFile },
 		}),
 	);
-	return toolsOf(client);
+	return {
+		names: async () =>
+			(await client.listTools()).tools.map((tool) => tool.name),
+		call: async (name, args = {}) => {
+			const result = await client.callTool({ name, arguments: args });
+			return {
+				failed: result.isError === true,
+				data: result.structuredContent,
+			};
+		},
+		close: () => client.close(),
+	};
 }
 
 let h: Harness;
+/** Every command the binary offers, from `issues commands`. */
+let COMMANDS: Command[];
 /** One signed-in session file per development user, by user id. */
 const sessionFiles = new Map<string, string>();
 const fileOf = (user: User) => sessionFiles.get(user.id) ?? "";
-const sessionOf = (user: User): Session =>
-	JSON.parse(readFileSync(fileOf(user), "utf8"));
+
+/** The names a command takes in order before its flags: `set-status <number>`. */
+const positionals = (command: Command) =>
+	[...command.usage.split(" --")[0].matchAll(/<(\w+)>/g)].map(
+		(match) => match[1],
+	);
 
 /** Signs in with the CLI, the way a person does, and returns the session file. */
 async function login(email: string): Promise<string> {
@@ -149,17 +158,33 @@ async function login(email: string): Promise<string> {
 }
 
 beforeAll(async () => {
+	// The binary embeds the contract and the skills, so it is rebuilt from
+	// them here. Cargo does nothing when neither has changed.
+	execFileSync(
+		"cargo",
+		["build", "--quiet", "--locked", "--manifest-path", CRATE],
+		{
+			stdio: ["ignore", "inherit", "inherit"],
+		},
+	);
+	COMMANDS = JSON.parse(
+		execFileSync(CLI, ["commands"], { encoding: "utf8" }),
+	).commands;
 	h = await startHarness();
 	const users = [h.reporter, h.triager, h.productManager, h.assignee];
 	for (const [index, user] of users.entries()) {
 		sessionFiles.set(user.id, await login(DEV_USERS[index].email));
 	}
-});
+}, 300_000);
 afterAll(() => h?.close());
 beforeEach(() => h.reset());
 
 const backlogNumbers = async () =>
 	numbers((await h.as(h.productManager).get("/api/issues/backlog")).body);
+
+/** `createIssue` as a tool is named `create_issue`. */
+const snake = (id: string) =>
+	id.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 
 /** Every operation the contract lets an agent use, by operationId. */
 function contractOperations(): string[] {
@@ -177,43 +202,29 @@ test("[ISSUES-R021] every operation of the contract is one MCP tool and one comm
 	const expected = contractOperations();
 	assert.ok(expected.includes("createIssue"));
 	assert.deepEqual(
-		OPERATIONS.map((operation) => operation.id),
-		expected,
+		COMMANDS.map((each) => each.tool),
+		expected.map(snake),
+	);
+	assert.deepEqual(
+		COMMANDS.map((each) => each.command),
+		expected.map((id) => snake(id).replaceAll("_", "-")),
 	);
 
-	const tools = await assistant(sessionOf(h.reporter));
-	assert.deepEqual(await tools.names(), OPERATIONS.map(toolName));
+	const tools = await assistant(fileOf(h.reporter));
+	assert.deepEqual(
+		await tools.names(),
+		COMMANDS.map((each) => each.tool),
+	);
 	await tools.close();
 
-	const { out } = await issues(fileOf(h.reporter), ["commands"]);
-	assert.deepEqual(
-		out.commands.map((each: { command: string }) => each.command),
-		OPERATIONS.map(commandName),
-	);
 	// The liveness probe is marked `x-agent: false`, so it is offered nowhere.
 	assert.ok(
 		!(await issues(fileOf(h.reporter), ["help"])).stdout.includes("health"),
 	);
 });
 
-test("[ISSUES-R021] the list of operations is what the contract generates", async () => {
-	const fresh = join(scratch(), "operations.gen.ts");
-	await new Promise<void>((resolve, reject) =>
-		execFile(
-			process.execPath,
-			[here("../../scripts/generate-operations.ts"), fresh],
-			(failure) => (failure ? reject(failure) : resolve()),
-		),
-	);
-	assert.equal(
-		readFileSync(here("../../contracts/operations.gen.ts"), "utf8"),
-		readFileSync(fresh, "utf8"),
-		"run `pnpm generate` and commit the result",
-	);
-});
-
 test("[ISSUES-R021] a tool and a command return what the API returns", async () => {
-	const tools = await assistant(sessionOf(h.reporter));
+	const tools = await assistant(fileOf(h.reporter));
 	const created = await tools.call("create_issue", {
 		title: "  Checkout button unresponsive on mobile  ",
 		impact: "high",
@@ -242,7 +253,7 @@ test("[ISSUES-R021] a team works an issue from report to done without the screen
 	assert.equal(reported.code, 0);
 	const number: number = reported.out.number;
 
-	const triager = await assistant(sessionOf(h.triager));
+	const triager = await assistant(fileOf(h.triager));
 	assert.equal(
 		(await triager.call("set_effort", { number, effort: "small" })).data.effort,
 		"small",
@@ -256,7 +267,7 @@ test("[ISSUES-R021] a team works an issue from report to done without the screen
 	]);
 	assert.equal(prioritized.out.priority, "urgent");
 
-	const assignee = await assistant(sessionOf(h.assignee));
+	const assignee = await assistant(fileOf(h.assignee));
 	const early = await assignee.call("set_status", {
 		number,
 		status: "in_progress",
@@ -291,7 +302,7 @@ test("[ISSUES-R021] a team works an issue from report to done without the screen
 });
 
 test("[ISSUES-R022] an assistant that starts the server acts as the person who signed in", async () => {
-	const tools = await assistantOverStdio(fileOf(h.triager));
+	const tools = await assistant(fileOf(h.triager));
 	const created = await tools.call("create_issue", {
 		title: "Logged by Tariq",
 	});
@@ -312,7 +323,7 @@ test("[ISSUES-R022] an assistant that starts the server acts as the person who s
 test("[ISSUES-R022] with nobody signed in, every tool and command is refused and nothing changes", async () => {
 	await h.as(h.reporter).post("/api/issues", { title: "Already here" });
 	const nobody = join(scratch(), "session.json");
-	const tools = await assistantOverStdio(nobody);
+	const tools = await assistant(nobody);
 	const args: Record<string, unknown> = {
 		number: 1,
 		title: "Sneaked in",
@@ -321,26 +332,27 @@ test("[ISSUES-R022] with nobody signed in, every tool and command is refused and
 		status: "done",
 		assignee: h.assignee.id,
 	};
-	for (const operation of OPERATIONS) {
+	for (const command of COMMANDS) {
 		const wanted = Object.fromEntries(
-			Object.keys(operation.input.properties)
+			Object.keys(command.arguments.properties)
 				.filter((name) => name in args)
 				.map((name) => [name, args[name]]),
 		);
-		const result = await tools.call(toolName(operation), wanted);
-		assert.equal(result.failed, true, operation.id);
-		assert.equal(result.data.error.code, "unauthenticated", operation.id);
+		const result = await tools.call(command.tool, wanted);
+		assert.equal(result.failed, true, command.tool);
+		assert.equal(result.data.error.code, "unauthenticated", command.tool);
 		assert.match(result.data.error.message, /issues login/);
 
+		const inPath = positionals(command);
 		const ran = await issues(nobody, [
-			commandName(operation),
-			...operation.pathArguments.map((name) => String(wanted[name])),
-			...operation.bodyArguments
-				.filter((name) => name in wanted)
-				.flatMap((name) => [`--${name}`, String(wanted[name])]),
+			command.command,
+			...inPath.map((name) => String(wanted[name])),
+			...Object.entries(wanted)
+				.filter(([name]) => !inPath.includes(name))
+				.flatMap(([name, value]) => [`--${name}`, String(value)]),
 		]);
-		assert.equal(ran.code, 3, operation.id);
-		assert.equal(ran.error.code, "unauthenticated", operation.id);
+		assert.equal(ran.code, 3, command.command);
+		assert.equal(ran.error.code, "unauthenticated", command.command);
 	}
 	await tools.close();
 
@@ -358,7 +370,7 @@ test("[ISSUES-R022] a session that was signed out is refused", async () => {
 	const session: Session = JSON.parse(readFileSync(file, "utf8"));
 	await h.signOut(session.cookie);
 
-	const tools = await assistant(session);
+	const tools = await assistant(file);
 	const result = await tools.call("create_issue", { title: "Too late" });
 	await tools.close();
 	assert.equal(result.failed, true);
@@ -370,50 +382,64 @@ test("[ISSUES-R022] a session that was signed out is refused", async () => {
 
 test("[ISSUES-R023] a refusal reaches the assistant as the API wrote it", async () => {
 	await h.as(h.reporter).post("/api/issues", { title: "Needs a priority" });
-	const tools = await assistant(sessionOf(h.productManager));
+	const tools = await assistant(fileOf(h.productManager));
+	const api = h.as(h.productManager, { checkContract: false });
 
-	const refusals: [string, Record<string, unknown>, string[], number][] = [
+	const refusals: [
+		string,
+		Record<string, unknown>,
+		string[],
+		() => Promise<Reply>,
+		number,
+	][] = [
 		[
 			"set_priority",
 			{ number: 1, priority: "soon" },
 			["set-priority", "1", "--priority", "soon"],
+			() => api.put("/api/issues/1/priority", { priority: "soon" }),
 			422,
 		],
 		[
 			"set_priority",
 			{ number: 999, priority: "low" },
 			["set-priority", "999", "--priority", "low"],
+			() => api.put("/api/issues/999/priority", { priority: "low" }),
 			404,
 		],
 		[
 			"set_status",
 			{ number: 1, status: "in_progress" },
 			["set-status", "1", "--status", "in_progress"],
+			() => api.put("/api/issues/1/status", { status: "in_progress" }),
 			409,
 		],
-		["create_issue", { title: "   " }, ["create-issue", "--title", "   "], 422],
+		[
+			"create_issue",
+			{ title: "   " },
+			["create-issue", "--title", "   "],
+			() => api.post("/api/issues", { title: "   " }),
+			422,
+		],
 	];
-	for (const [tool, args, command, status] of refusals) {
-		const operation = OPERATIONS.find((each) => toolName(each) === tool);
-		assert.ok(operation);
-		const direct = await call(sessionOf(h.productManager), operation, args);
-		assert.equal(direct.status, status, tool);
-		assert.ok(direct.body.error.message.length > 0);
+	for (const [tool, args, command, direct, status] of refusals) {
+		const fromApi = await direct();
+		assert.equal(fromApi.status, status, tool);
+		assert.ok(fromApi.body.error.message.length > 0);
 
 		const result = await tools.call(tool, args);
 		assert.equal(result.failed, true, tool);
-		assert.deepEqual(result.data, direct.body, tool);
+		assert.deepEqual(result.data, fromApi.body, tool);
 
 		const ran = await issues(fileOf(h.productManager), command);
 		assert.equal(ran.code, 1, tool);
-		assert.deepEqual(ran.error, direct.body.error, tool);
+		assert.deepEqual(ran.error, fromApi.body.error, tool);
 	}
 	await tools.close();
 	assert.deepEqual(await backlogNumbers(), [1]);
 });
 
 test("[ISSUES-R023] a missing argument is named before the API is asked", async () => {
-	const tools = await assistant(sessionOf(h.reporter));
+	const tools = await assistant(fileOf(h.reporter));
 	const result = await tools.call("create_issue", { impact: "high" });
 	assert.equal(result.failed, true);
 	assert.match(result.data.error.message, /"title"/);
@@ -434,7 +460,9 @@ test("[ISSUES-R023] a missing argument is named before the API is asked", async 
 
 test("[ISSUES-R024] signing in keeps the session private and never keeps the password", async () => {
 	const file = await login(DEV_USERS[1].email);
-	assert.equal(statSync(file).mode & 0o777, 0o600);
+	if (process.platform !== "win32") {
+		assert.equal(statSync(file).mode & 0o777, 0o600);
+	}
 	const saved = readFileSync(file, "utf8");
 	assert.ok(!saved.includes(DEV_PASSWORD));
 	const session: Session = JSON.parse(saved);
@@ -515,7 +543,7 @@ test("[ISSUES-R025] every persona has a skill, and a skill names only tools that
 		all.map((skill) => skill.persona).sort(),
 		[...personas].sort(),
 	);
-	const tools = OPERATIONS.map(toolName);
+	const tools = COMMANDS.map((each) => each.tool);
 	for (const skill of all) {
 		assert.equal(skill.name, skill.directory);
 		assert.ok(skill.description.length > 40, skill.name);
