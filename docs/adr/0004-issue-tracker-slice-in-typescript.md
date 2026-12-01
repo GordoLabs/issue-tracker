@@ -14,6 +14,7 @@ The issue tracker is the first system built on the stack, and the first slice ha
   - *Row-level security enforces "a known current user", not tenancy or ownership.* The spec says every user sees and may change every issue, so there is no row to hide from one user and show another, and an owner or organization column would model a grouping the spec excludes. The API connects as `issue_tracker_app`, a role that owns nothing, and sets `app.current_user_id` per transaction. Policies make issues invisible and unwritable without a known user and pin the reporter of a new issue to the current user. Column grants make title, description, impact, reporter and creation time immutable and deletion impossible. This stands in for the conventions of `core/data`.
   - *The screen's components are local.* They stand in for `core/ui-kit`.
   - *Telemetry is OpenTelemetry, set up by hand* in one Hono middleware: a server span per request, a span per transaction, a request-duration histogram, JSON logs carrying the trace id. This stands in for the template's bootstrap.
+  - *Assistants are served by code generated from the contract.* A person may work from their own AI assistant instead of the screen, so every operation of the contract is also an MCP tool and a command of the `issues` CLI. `scripts/generate-operations.ts` writes the list of operations with their arguments as JSON Schema; the MCP server and the CLI are both built from that list and hold no operation of their own, so the three surfaces cannot disagree. Both call the HTTP API as the signed-in user and never the database, so every rule stays where it already is. The session is the one `core/auth` gives the screen, obtained by `issues login` and kept in a file only the user can read. The MCP server runs on the person's machine over stdio. Each persona has an Agent Skill in `user-skills/`. This stands in for `core/agent`, which is specified in the platform and not built.
 - **Departures that remain, each deliberate:**
   - *Migrations are plain SQL run by dbmate, not Drizzle Kit.* The repository shares one migration stream across languages. `src/internal/schema.ts` describes the tables to Drizzle and must be changed with the migration.
   - *The API has no build step.* Node runs its `.ts` sources directly, as the check CLI does, so the code stays within erasable syntax. Only the screen is built.
@@ -28,6 +29,10 @@ The issue tracker is the first system built on the stack, and the first slice ha
 
 ## Alternatives
 
+- **Hand-written MCP tools and commands.** Free to name and shape each one well, and free to drift from the API: a new operation would reach the screen and not the assistant.
+- **An MCP endpoint inside the API, over HTTP.** It is what an assistant on the internet needs, and it needs OAuth, which `core/auth` does not have. A local server with the person's own session works today with every assistant that starts local servers.
+- **Tools that query the database directly.** Fewer hops, and a second path past the API's validation that every rule would have to be kept true on.
+
 - **The fewest moving parts** (`node:http`, SQL through `pg`, hand-written types, plain HTML and ES modules, default passwords). The slice was first built this way and reworked: it had to be replaced before a second slice could copy it.
 - **Build `core/auth`, `core/data`, `core/ui-kit` and the template first.** That generalizes from zero consumers; the slice exists to show what they need.
 - **Drizzle Kit migrations.** One tool fewer for TypeScript, and a second migration stream for every other language.
@@ -40,5 +45,8 @@ The issue tracker is the first system built on the stack, and the first slice ha
 - When `core/data` is built, the app's own policies are the next thing to replace, and ISSUES-R020 is the requirement that must keep passing.
 - Every request now costs a session lookup: p95 under the budget's load went from about 177 ms to about 205 ms, against a budget of 300 ms.
 - The built-in authenticator has no password reset, so a forgotten password is fixed by an operator. Use a provider's authenticator before this app has users who cannot ask one (platform ADR-0006).
+- An assistant that cannot start a local program, such as ChatGPT, cannot use the tracker until `core/auth` can issue tokens to a remote MCP client. The assistant's use of a tool is not recorded as distinct from the person's own: the API sees one session.
+- Using the tools needs a checkout of this repository and Node on the person's machine. There is no packaged `issues` binary.
+- A tool's name and arguments are the operation's, so renaming an operation renames what assistants and skills call. Treat `operationId` as public.
 - The TypeScript service template should be extracted from this tenant rather than written fresh.
 - Revisit the hand-written validation if a second tenant repeats it, and the TypeScript 5 override when `openapi-typescript` supports TypeScript 7.

@@ -8,6 +8,8 @@ prefix: ISSUES
 
 A thin slice: create an issue, feed and set its priority, assign it, move it through statuses, and list it. Personas are in `personas/`. Every requirement is `active`: each has a passing test tagged with its ID under `tests/golden/`. The HTTP contract is `contracts/openapi.yaml`.
 
+The slice is reached three ways, and all three go through the same contract: the screen, an MCP server for a person's own AI assistant, and the `issues` command for terminals and coding agents (see "Working through an agent").
+
 ## Scope
 
 Seven capabilities, end to end:
@@ -264,6 +266,57 @@ Estimating effort, setting priority, assigning or changing status on an issue nu
 
 A request to create, change or list issues, or to list users, that carries no session, a session that has been signed out of, or a session that was not issued by sign-in, is rejected as unauthenticated and changes nothing. The database enforces the same rule with row-level security: without a known current user, no issue can be read, created or changed.
 
+## Working through an agent
+
+A person may do their work from their own AI assistant (Claude, ChatGPT, Codex, Gemini or another) instead of the screen. The assistant reaches the tracker through an MCP server or the `issues` command, and learns each persona's job from a skill.
+
+### ISSUES-R021: Everything a person can do, their assistant can do
+
+**Persona:** REPORTER, TRIAGER, PRODUCT-MANAGER, ASSIGNEE
+**Outcome:** A person working in an AI assistant can do everything the tracker lets them do without opening the screen.
+**Kind:** behavior
+**Status:** active
+**Why:** ADR-0004
+
+Every operation in the HTTP contract, except one the contract marks `x-agent: false`, is offered as one MCP tool and as one `issues` command, each named after the operation. A tool and a command take the operation's arguments and return what the API returns.
+
+### ISSUES-R022: An assistant acts as the person who signed in, and as nobody else
+
+**Persona:** REPORTER, TRIAGER, PRODUCT-MANAGER, ASSIGNEE
+**Outcome:** Every change an assistant makes carries the name of the person it worked for, and an assistant cannot do what that person cannot.
+**Kind:** behavior
+**Status:** active
+**Why:** ADR-0004
+
+A tool or a command runs with the session of the user who signed in with `issues login`, so an issue it creates has that user as reporter. With no session, or with one that has been signed out of, every tool and every command is refused as unauthenticated, says how to sign in, and changes nothing.
+
+### ISSUES-R023: A refusal tells the assistant what to fix
+
+**Persona:** REPORTER, TRIAGER, PRODUCT-MANAGER, ASSIGNEE
+**Outcome:** A person is not handed a vague failure by their assistant; it corrects the request or says exactly what was refused.
+**Kind:** behavior
+**Status:** active
+
+When the API refuses a request, the tool's result is marked as an error and the command exits with a non-zero code, and both carry the API's code, message and field unchanged. A call that leaves out a required argument, or gives one the operation does not have, is refused with a message naming it, before the API is asked.
+
+### ISSUES-R024: The session stays with the person
+
+**Persona:** REPORTER, TRIAGER, PRODUCT-MANAGER, ASSIGNEE
+**Outcome:** A person can let an assistant act for them without handing it their password, and can take that back.
+**Kind:** behavior
+**Status:** active
+
+`issues login` signs in through the API and saves the session in a file only that user can read. It never saves the password, takes it only from a terminal prompt or the `ISSUES_PASSWORD` environment variable, and is refused when neither is there. A wrong password saves nothing. `issues logout` ends the session at the API and removes the file.
+
+### ISSUES-R025: Each persona has a skill for their job
+
+**Persona:** REPORTER, TRIAGER, PRODUCT-MANAGER, ASSIGNEE
+**Outcome:** A person can ask their assistant for their job in their own words, such as "what should I work on next?", and it knows the steps and the rules of this tracker.
+**Kind:** behavior
+**Status:** active
+
+`user-skills/` holds one Agent Skill per persona. Each names the persona it serves and the tools it uses, and every tool it names exists. Only the product manager's skill uses the tool that sets a priority. `issues skills --install <directory>` copies them into an assistant's skills directory.
+
 ## Performance
 
 ### ISSUES-R019: Lists and changes stay fast under a team's load
@@ -302,4 +355,7 @@ Decisions made to keep the slice thin. Each is cheap to revisit.
 - **Status ownership is not enforced either.** Anyone can change any issue's status, not only its assignee.
 - **Status changes are unrestricted.** Any status can move to any other. The only rule is that `in_progress` needs an assignee.
 - **No unassign.** Once assigned, an issue always has an owner.
+- **An assistant can set a priority.** ISSUES-R007 says the system never sets one on its own. The `set_priority` tool's description and the product manager's skill tell an assistant to record only what the person decided, but nothing can prove an assistant obeyed.
+- **Only local assistants are served.** The MCP server runs on the person's machine (`issues mcp`, over stdio) with the session from `issues login`. An assistant that can only reach a server over the internet with OAuth, as ChatGPT does, cannot connect until `core/auth` can issue tokens to it.
+- **Tools and commands have no performance budget of their own.** Each is one API request, covered by ISSUES-R019; the time to start the `issues` program is not measured.
 - **Done issues are only visible to their reporter.** They leave the backlog and the assignee's list, and there is no archive view.

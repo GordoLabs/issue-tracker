@@ -19,6 +19,7 @@
 		"web/vite.config.ts",
 		"vitest.config.ts",
 		"contracts",
+		"scripts",
 		"deploy/dev-seed"
 	]
 }

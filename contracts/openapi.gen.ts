@@ -11,7 +11,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Liveness and database reachability */
+        /**
+         * Liveness and database reachability
+         * @description Says whether the service is up and can reach its database. For monitoring, not for people or their agents.
+         */
         get: operations["health"];
         put?: never;
         post?: never;
@@ -28,7 +31,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The users an issue can be assigned to */
+        /**
+         * The users an issue can be assigned to
+         * @description Lists every user with their id and name. Use it to find the id of the person an issue should be assigned to before calling assignIssue; never guess an id.
+         */
         get: operations["listUsers"];
         put?: never;
         post?: never;
@@ -47,7 +53,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create an issue (ISSUES-R001, R002, R003) */
+        /**
+         * Create an issue (ISSUES-R001, R002, R003)
+         * @description Records a new issue, reported by the signed-in user, and returns it with its number, which the reporter quotes back to the customer. Give a short title that names the problem. State impact (how badly customers are hurt) only when the person said it or it is plain from what they said. A new issue has status open and no assignee, priority or effort.
+         */
         post: operations["createIssue"];
         delete?: never;
         options?: never;
@@ -62,7 +71,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every unfinished issue, undecided first (ISSUES-R015, R016, R017) */
+        /**
+         * Every unfinished issue, undecided first (ISSUES-R015, R016, R017)
+         * @description Returns every issue that is not done, whoever reported it or owns it: issues with no priority first, oldest first, then the rest in priority order. Use it to triage, to prioritize, or to find an issue number from its title. Finished issues are not in it. A null priority, impact, effort or assignee means it has not been set.
+         */
         get: operations["listBacklog"];
         put?: never;
         post?: never;
@@ -79,7 +91,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** My unfinished issues in priority order (ISSUES-R012, R013, R017) */
+        /**
+         * My unfinished issues in priority order (ISSUES-R012, R013, R017)
+         * @description Returns the unfinished issues assigned to the signed-in user, in priority order, so the first one is what to work on next. Issues with no priority come last.
+         */
         get: operations["listAssignedToMe"];
         put?: never;
         post?: never;
@@ -96,7 +111,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Issues I reported, newest first (ISSUES-R014, R017) */
+        /**
+         * Issues I reported, newest first (ISSUES-R014, R017)
+         * @description Returns every issue the signed-in user reported, newest first, including finished ones. Use it to tell a customer where their problem stands.
+         */
         get: operations["listReportedByMe"];
         put?: never;
         post?: never;
@@ -114,7 +132,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Estimate effort (ISSUES-R004) */
+        /**
+         * Estimate effort (ISSUES-R004)
+         * @description Records how much work an issue is: small, medium or large. Setting it again replaces it. It changes nothing else, and it never changes the priority.
+         */
         put: operations["setEffort"];
         post?: never;
         delete?: never;
@@ -131,7 +152,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Set priority (ISSUES-R005) */
+        /**
+         * Set priority (ISSUES-R005)
+         * @description Sets the order the team works in: urgent, high, medium or low. A priority is a decision a person makes, usually the product manager. Call this only with a priority the person stated or approved; you may recommend one from the impact and effort, and must not choose one for them. Setting it again replaces it.
+         */
         put: operations["setPriority"];
         post?: never;
         delete?: never;
@@ -148,7 +172,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Assign to a user (ISSUES-R008, R009) */
+        /**
+         * Assign to a user (ISSUES-R008, R009)
+         * @description Gives an issue one owner, replacing any current one. The assignee is a user id from listUsers. An issue cannot be unassigned.
+         */
         put: operations["assignIssue"];
         post?: never;
         delete?: never;
@@ -165,7 +192,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Change status (ISSUES-R010, R011) */
+        /**
+         * Change status (ISSUES-R010, R011)
+         * @description Moves an issue to open, in_progress or done, from any status to any other. An issue with no assignee cannot move to in_progress: assign it first. A done issue leaves the backlog and its assignee's list.
+         */
         put: operations["setStatus"];
         post?: never;
         delete?: never;
@@ -197,7 +227,9 @@ export interface components {
         NewIssue: {
             /** @description 1 to 200 characters after trimming whitespace. */
             title: string;
+            /** @description Optional detail in plain text, up to 10,000 characters. */
             description?: string | null;
+            /** @description How badly customers are hurt. Can only be set now. */
             impact?: components["schemas"]["Impact"] | null;
         };
         Issue: {
@@ -302,6 +334,7 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The issue's number, as in "#12", without the "#". */
         IssueNumber: number;
     };
     requestBodies: never;
@@ -451,6 +484,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The issue's number, as in "#12", without the "#". */
                 number: components["parameters"]["IssueNumber"];
             };
             cookie?: never;
@@ -476,6 +510,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The issue's number, as in "#12", without the "#". */
                 number: components["parameters"]["IssueNumber"];
             };
             cookie?: never;
@@ -501,6 +536,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The issue's number, as in "#12", without the "#". */
                 number: components["parameters"]["IssueNumber"];
             };
             cookie?: never;
@@ -530,6 +566,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description The issue's number, as in "#12", without the "#". */
                 number: components["parameters"]["IssueNumber"];
             };
             cookie?: never;
