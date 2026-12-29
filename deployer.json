@@ -1,0 +1,44 @@
+{
+	"format": 1,
+	"id": "issue-tracker",
+	"name": "Issue tracker",
+	"summary": "Report issues, set their priority, assign them and follow them to done.",
+	"data": "Your issues",
+	"exampleDomain": "issues.example.com",
+	"health": "/healthz",
+	"install": {
+		"compose": "deploy/compose.server.yaml",
+		"prepare": "scripts/sync-platform.sh",
+		"service": "api",
+		"port": 8080,
+		"generate": [
+			"POSTGRES_PASSWORD",
+			"APP_DB_PASSWORD",
+			"AUTH_DB_PASSWORD",
+			"AUTH_SECRET"
+		]
+	},
+	"questions": [
+		{
+			"id": "ownerName",
+			"env": "OWNER_NAME",
+			"label": "Your name",
+			"type": "text"
+		},
+		{
+			"id": "ownerEmail",
+			"env": "OWNER_EMAIL",
+			"label": "Your email address",
+			"hint": "You sign in with it.",
+			"type": "email"
+		},
+		{
+			"id": "ownerPassword",
+			"env": "OWNER_PASSWORD",
+			"label": "Your password",
+			"hint": "At least 12 and at most 128 characters. It is used for the first account only: changing it here later changes nothing.",
+			"type": "password",
+			"minLength": 12
+		}
+	]
+}

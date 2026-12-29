@@ -60,6 +60,9 @@ The server runs on the person's machine and acts with the session `issues login`
 | `deploy/`                            | `compose.yaml` and its `compose.sh` wrapper, the `Dockerfile`, encrypted secrets   |
 | `deploy/compose.test.yaml`           | The tests' Postgres                                                                |
 | `deploy/dev-seed/users.ts`           | The four development users. Run by Compose and the tests, never by a migration     |
+| `deployer.json`                      | What the DraftMesh Deployer needs to put the tracker on a server: how to install it, what to ask |
+| `deploy/compose.server.yaml`         | That server's stack: no development users, no telemetry backend, secrets made on the server |
+| `deploy/owner/create.ts`             | That server's first account, from the answers in the Deployer. Does nothing once an account exists |
 | `deploy/roles/`                      | Gives the API's two database roles their logins, on every start                    |
 | `pnpm-workspace.yaml`                | Names the Core kits this app uses, inside `.platform/`                             |
 | `migrations/`                        | Schema and row-level security: plain SQL run by dbmate after Core's, by timestamp  |
