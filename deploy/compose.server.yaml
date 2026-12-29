@@ -1,0 +1,107 @@
+# The issue tracker on a server of its own, as the DraftMesh Deployer runs it
+# (../deployer.json). For development use compose.yaml instead.
+#
+# The Deployer puts Caddy, with the certificate, in front of `api`, and gives
+# every value below: DEPLOYER_DOMAIN and DEPLOYER_DATA_DIR, the answers to the
+# questions in deployer.json, and the generated secrets, which never leave the
+# server. The platform checkout in ../.platform comes from the `prepare` script.
+#
+# The jobs run again on every start, so each is safe to repeat.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: issue_tracker
+    volumes:
+      - ${DEPLOYER_DATA_DIR:?}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: during first start the entrypoint runs a socket-only server.
+      test:
+        ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d issue_tracker"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    restart: unless-stopped
+
+  roles:
+    image: postgres:17-alpine
+    command:
+      - psql
+      - -v
+      - ON_ERROR_STOP=1
+      - -v
+      - app_password=${APP_DB_PASSWORD:?}
+      - -v
+      - auth_password=${AUTH_DB_PASSWORD:?}
+      - -f
+      - /roles/login-roles.sql
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      PGDATABASE: issue_tracker
+    volumes:
+      - ./roles:/roles:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  migrate:
+    image: ghcr.io/amacneil/dbmate:2
+    command:
+      - --no-dump-schema
+      - --migrations-dir
+      - /platform-migrations
+      - --migrations-dir
+      - /migrations
+      - up
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:?}@db:5432/issue_tracker?sslmode=disable
+    volumes:
+      - ../.platform/migrations:/platform-migrations:ro
+      - ../migrations:/migrations:ro
+    depends_on:
+      roles:
+        condition: service_completed_successfully
+
+  owner:
+    image: issue-tracker
+    build: &build
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["node", "deploy/owner/create.ts"]
+    environment:
+      AUTH_DATABASE_URL: postgres://issue_tracker_auth:${AUTH_DB_PASSWORD:?}@db:5432/issue_tracker
+      AUTH_SECRET: ${AUTH_SECRET:?}
+      PUBLIC_URL: https://${DEPLOYER_DOMAIN:?}
+      OWNER_NAME: ${OWNER_NAME:?}
+      OWNER_EMAIL: ${OWNER_EMAIL:?}
+      OWNER_PASSWORD: ${OWNER_PASSWORD:?}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    image: issue-tracker
+    build: *build
+    environment:
+      DATABASE_URL: postgres://issue_tracker_app:${APP_DB_PASSWORD:?}@db:5432/issue_tracker
+      AUTH_DATABASE_URL: postgres://issue_tracker_auth:${AUTH_DB_PASSWORD:?}@db:5432/issue_tracker
+      AUTH_SECRET: ${AUTH_SECRET:?}
+      PUBLIC_URL: https://${DEPLOYER_DOMAIN:?}
+      PORT: "8080"
+      OTEL_SERVICE_NAME: issue-tracker
+    depends_on:
+      owner:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped

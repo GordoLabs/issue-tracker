@@ -23,6 +23,7 @@ COPY .platform/core/auth/typescript .platform/core/auth/typescript
 COPY contracts contracts
 COPY src src
 COPY deploy/dev-seed deploy/dev-seed
+COPY deploy/owner deploy/owner
 COPY --from=web /app/web/dist web/dist
 
 USER node
