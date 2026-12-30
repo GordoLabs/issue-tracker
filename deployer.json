@@ -6,6 +6,7 @@
 	"data": "Your issues",
 	"exampleDomain": "issues.example.com",
 	"health": "/healthz",
+	"memoryGb": 2,
 	"install": {
 		"compose": "deploy/compose.server.yaml",
 		"prepare": "scripts/sync-platform.sh",
